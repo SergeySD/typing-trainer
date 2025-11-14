@@ -2,6 +2,10 @@
 
 A lightweight, terminal-based typing trainer CLI application built with Go and tview. Practice and improve your typing speed and accuracy with progressive difficulty levels and support for multiple languages including RTL (right-to-left) scripts.
 
+## Demo
+
+![Demo](docs/demo.gif)
+
 ## Features
 
 - 🚀 **Fast & Lightweight**: Single binary with no runtime dependencies
