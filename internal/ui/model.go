@@ -1,0 +1,76 @@
+package ui
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+// screenID identifies which screen the root Model is currently routing to.
+type screenID int
+
+const (
+	screenMenu screenID = iota
+	screenTyping
+	screenResults
+	screenThemeSelect
+)
+
+// screen is the composition shape every per-screen struct implements (AD-2).
+// Only placeholder screens exist this story; real screens land in later stories.
+type screen interface {
+	Update(tea.Msg) (screen, tea.Cmd)
+	View() string
+}
+
+// Model is the single root tea.Model that runs the program (AD-1). It holds the
+// current screen-state enum and the last known terminal dimensions.
+type Model struct {
+	screen        screenID
+	width, height int
+}
+
+// newModel constructs the initial root model routed to the menu screen.
+func newModel() Model {
+	return Model{screen: screenMenu}
+}
+
+// Init implements tea.Model. No startup command is needed yet.
+func (m Model) Init() tea.Cmd {
+	return nil
+}
+
+// Update implements tea.Model. Global keys are resolved at the root (AD-3):
+// Ctrl+C quits. Window resizes update the stored dimensions.
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+	case tea.KeyMsg:
+		if msg.Type == tea.KeyCtrlC {
+			return m, tea.Quit
+		}
+	}
+	return m, nil
+}
+
+// View implements tea.Model and is pure (AD-9): it renders the full frame from
+// Model state with no side effects. Real screens replace these placeholders.
+func (m Model) View() string {
+	switch m.screen {
+	case screenTyping:
+		return "[typing]"
+	case screenResults:
+		return "[results]"
+	case screenThemeSelect:
+		return "[theme select]"
+	default:
+		return "[menu]"
+	}
+}
+
+// Run boots the Bubble Tea program with the root model and blocks until quit.
+func Run() error {
+	p := tea.NewProgram(newModel(), tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
