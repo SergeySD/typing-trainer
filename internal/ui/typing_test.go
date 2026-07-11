@@ -161,6 +161,91 @@ func TestTypingViewStatusBarNilSession(t *testing.T) {
 	}
 }
 
+// firstRuneOffsets returns, for each given rune, the byte offset of its first
+// occurrence in s, or -1 when absent. Used to assert visual (rendered) ordering.
+func firstRuneOffsets(s string, runes []rune) []int {
+	offsets := make([]int, len(runes))
+	for i, r := range runes {
+		offsets[i] = strings.IndexRune(s, r)
+	}
+	return offsets
+}
+
+// TestTypingViewRTLReversesReference asserts an RTL (Hebrew) reference is rendered
+// in reversed visual order: the last logical rune appears before the first in the
+// output (carried-over stopgap). Comparison/scoring stay logical; only rendering
+// reverses.
+func TestTypingViewRTLReversesReference(t *testing.T) {
+	ref := "אבגדה" // all-unique Hebrew runes: IsRTL classifies this as RTL
+	if !rtlHandler.IsRTL(ref) {
+		t.Fatalf("test precondition failed: IsRTL(%q) = false", ref)
+	}
+	sess := session.NewSession(ref)
+	m := newTypingModel(sess, 0, 0)
+
+	view := m.View()
+	refRunes := []rune(ref)
+	first, last := refRunes[0], refRunes[len(refRunes)-1]
+
+	offs := firstRuneOffsets(view, []rune{first, last})
+	if offs[0] < 0 || offs[1] < 0 {
+		t.Fatalf("View() missing reference runes; first=%d last=%d\n%s", offs[0], offs[1], view)
+	}
+	if offs[1] >= offs[0] {
+		t.Errorf("RTL reference not reversed: last rune offset %d not before first rune offset %d", offs[1], offs[0])
+	}
+}
+
+// TestTypingViewLTRKeepsLogicalOrder asserts an LTR reference renders in logical
+// (unreversed) order: the first logical rune appears before the last.
+func TestTypingViewLTRKeepsLogicalOrder(t *testing.T) {
+	ref := "abcdef"
+	if rtlHandler.IsRTL(ref) {
+		t.Fatalf("test precondition failed: IsRTL(%q) = true", ref)
+	}
+	sess := session.NewSession(ref)
+	m := newTypingModel(sess, 0, 0)
+
+	view := m.View()
+	offs := firstRuneOffsets(view, []rune{'a', 'f'})
+	if offs[0] < 0 || offs[1] < 0 {
+		t.Fatalf("View() missing reference runes; a=%d f=%d\n%s", offs[0], offs[1], view)
+	}
+	if offs[0] >= offs[1] {
+		t.Errorf("LTR reference not in logical order: 'a' offset %d not before 'f' offset %d", offs[0], offs[1])
+	}
+}
+
+// TestReverseCells asserts the pure RTL projection helper (used for both the
+// reference and input panes): it reverses cell order while each cell keeps its
+// own logical Index and Style, so per-character colors travel with their runes.
+func TestReverseCells(t *testing.T) {
+	cells := []StyledCell{
+		{Rune: 'a', Index: 0, Style: cellMatchedStyle},
+		{Rune: 'b', Index: 1, Style: cellMismatchedStyle},
+		{Rune: 'c', Index: 2, Style: cellCursorStyle},
+	}
+	got := reverseCells(cells)
+
+	if len(got) != len(cells) {
+		t.Fatalf("reverseCells changed length: got %d, want %d", len(got), len(cells))
+	}
+	// lipgloss.Style is not comparable with ==, so check Rune/Index directly and
+	// the Style via its rendered output.
+	for i, want := range []StyledCell{cells[2], cells[1], cells[0]} {
+		if got[i].Rune != want.Rune || got[i].Index != want.Index {
+			t.Errorf("reverseCells[%d] = {%q,%d}, want {%q,%d} (Index must survive reversal)", i, got[i].Rune, got[i].Index, want.Rune, want.Index)
+		}
+		if got[i].Style.Render("x") != want.Style.Render("x") {
+			t.Errorf("reverseCells[%d] Style not preserved through reversal", i)
+		}
+	}
+	// Input must be an untouched copy, not reversed in place.
+	if cells[0].Rune != 'a' {
+		t.Errorf("reverseCells mutated its input: cells[0].Rune = %q", cells[0].Rune)
+	}
+}
+
 // TestTypingUpdateDoesNotOvershoot guards the multi-rune cap: a single coalesced
 // KeyRunes event longer than the reference (fast typing / paste) must not push
 // phantom characters past the end into the shared session.

@@ -78,6 +78,22 @@ func styleInput(refRunes []rune, input []rune) []StyledCell {
 	return cells
 }
 
+// rtlHandler is the carried-over Hebrew direction detector (rtl_handler.go), the
+// bounded interim stopgap Epic 2 replaces with Unicode Bidi (AD-6).
+var rtlHandler = NewRTLHandler()
+
+// reverseCells returns a copy of cells in reversed order, projecting the
+// logical-order []StyledCell into RTL visual order. Each cell keeps its own
+// style, so per-character colors travel with their runes through the reversal.
+// Render-only: scoring/comparison stays on logical order.
+func reverseCells(cells []StyledCell) []StyledCell {
+	reversed := make([]StyledCell, len(cells))
+	for i, cell := range cells {
+		reversed[len(cells)-1-i] = cell
+	}
+	return reversed
+}
+
 // renderCells projects a []StyledCell to a string by rendering each cell's rune
 // with its style, in order.
 func renderCells(cells []StyledCell) string {
@@ -150,9 +166,9 @@ func newTypingModel(sess *session.Session, width, height int) typingModel {
 }
 
 // Update implements the screen interface. Printable runes (tea.KeyRunes) and
-// space (tea.KeySpace) append to the session via AddCharacter; all other keys
-// (Backspace/ESC/etc.) are ignored this story (deferred to Story 1.6). The
-// screen never transitions — the root reads IsComplete() (AD-5).
+// space (tea.KeySpace) append to the session via AddCharacter. ESC and Backspace
+// never reach here — they are resolved at the root before per-screen forwarding
+// (AD-3). The screen never transitions — the root reads IsComplete() (AD-5).
 func (m typingModel) Update(msg tea.Msg) (screen, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -223,10 +239,11 @@ func (m typingModel) renderStatusBar() string {
 
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of a bordered reference pane (per-character coloring), a bordered input pane,
-// and a help footer. Reference and input are read in logical order — no
-// reversal (LTR). When the terminal width is known, both panes are constrained
-// so the (single-line) reference and input soft-wrap inside the border instead
-// of overflowing and shredding the frame.
+// and a help footer. Reference and input are styled in logical order; for an RTL
+// reference the cells are reversed into visual order and both panes right-aligned
+// (carried-over Hebrew stopgap). When the terminal width is known, both panes are
+// constrained so the (single-line) reference and input soft-wrap inside the
+// border instead of overflowing and shredding the frame.
 func (m typingModel) View() string {
 	var refRunes, input []rune
 	if m.sess != nil {
@@ -242,8 +259,21 @@ func (m typingModel) View() string {
 		statusStyle = statusStyle.Width(content)
 	}
 
-	refPane := refStyle.Render(renderCells(styleReference(refRunes, input)))
-	inputPane := inputStyle.Render(renderCells(styleInput(refRunes, input)))
+	// Carried-over Hebrew path: when the reference is RTL, reverse the reference
+	// and input cells into visual order and right-align both panes. Detection and
+	// reversal are render-only — comparison/scoring stay on logical order (AD-6
+	// deferred; correct RTL lands in Epic 2).
+	refCells := styleReference(refRunes, input)
+	inputCells := styleInput(refRunes, input)
+	if m.sess != nil && rtlHandler.IsRTL(m.sess.ReferenceText) {
+		refCells = reverseCells(refCells)
+		inputCells = reverseCells(inputCells)
+		refStyle = refStyle.Align(lipgloss.Right)
+		inputStyle = inputStyle.Align(lipgloss.Right)
+	}
+
+	refPane := refStyle.Render(renderCells(refCells))
+	inputPane := inputStyle.Render(renderCells(inputCells))
 	statusPane := statusStyle.Render(m.renderStatusBar())
 	footer := m.help.View(m.keys)
 

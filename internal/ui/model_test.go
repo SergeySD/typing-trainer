@@ -145,6 +145,79 @@ func startTyping(t *testing.T, m Model) Model {
 	return got
 }
 
+// typeRune feeds a single printable rune through the root Update and returns the
+// resulting Model.
+func typeRune(t *testing.T, m Model, r rune) Model {
+	t.Helper()
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+	return got
+}
+
+// TestUpdateEscOnTypingWithProgressShowsResults verifies ESC mid-session (typing
+// screen, progress > 0) transitions to results via the shared completion helper
+// and schedules the epoch-guarded auto-advance tick (AD-3/AD-5/AD-8).
+func TestUpdateEscOnTypingWithProgressShowsResults(t *testing.T) {
+	m := typeRune(t, startTyping(t, newModel()), 'z')
+
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+
+	if got.screen != screenResults {
+		t.Errorf("ESC with progress: screen = %d, want %d (results)", got.screen, screenResults)
+	}
+	if cmd == nil {
+		t.Fatal("ESC with progress returned a nil command; expected a tea.Tick yielding resultsTickMsg")
+	}
+	msg := cmd()
+	if _, ok := msg.(resultsTickMsg); !ok {
+		t.Fatalf("expected resultsTickMsg from ESC command, got %T", msg)
+	}
+}
+
+// TestUpdateEscOnTypingWithoutProgressQuits verifies ESC before any keystroke
+// (typing screen, progress == 0) exits the app (AD-3, legacy-build parity).
+func TestUpdateEscOnTypingWithoutProgressQuits(t *testing.T) {
+	m := startTyping(t, newModel())
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd == nil {
+		t.Fatal("ESC with no progress returned a nil command; expected tea.Quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Errorf("expected tea.QuitMsg from ESC command, got %T", cmd())
+	}
+}
+
+// TestUpdateBackspaceIsSwallowed verifies Backspace is captured at the root with
+// no screen change and no session mutation (AD-3).
+func TestUpdateBackspaceIsSwallowed(t *testing.T) {
+	m := typeRune(t, startTyping(t, newModel()), 'z')
+	before := m.session.GetUserInput()
+
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+
+	if cmd != nil {
+		t.Errorf("Backspace returned a non-nil command; expected nil, got %T", cmd())
+	}
+	if got.screen != screenTyping {
+		t.Errorf("Backspace changed screen from %d to %d; expected no-op", screenTyping, got.screen)
+	}
+	if after := got.session.GetUserInput(); after != before {
+		t.Errorf("Backspace mutated session input: %q -> %q; expected unchanged", before, after)
+	}
+}
+
 // TestUpdateForwardsKeyToTyping confirms the root routes a printable key into
 // the active typing screen, which appends it to the shared session (AD-5).
 func TestUpdateForwardsKeyToTyping(t *testing.T) {

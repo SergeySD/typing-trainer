@@ -60,8 +60,10 @@ func (m Model) Init() tea.Cmd {
 	return nil
 }
 
-// Update implements tea.Model. Global keys are resolved at the root (AD-3):
-// Ctrl+C quits. Window resizes update the stored dimensions.
+// Update implements tea.Model. Global keys are resolved at the root before
+// per-screen forwarding (AD-3): Ctrl+C quits; ESC shows results (typing screen
+// with progress) or otherwise quits; Backspace is swallowed. Window resizes
+// update the stored dimensions.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -70,8 +72,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 	case tea.KeyMsg:
-		if msg.Type == tea.KeyCtrlC {
+		// Global keys are resolved at the root before per-screen forwarding (AD-3),
+		// with the root the sole transition authority (AD-5).
+		switch msg.Type {
+		case tea.KeyCtrlC:
 			return m, tea.Quit
+		case tea.KeyEsc:
+			// ESC shows results only on the typing screen with progress typed
+			// (parity with the retired build); everywhere else it quits.
+			if m.screen == screenTyping && m.session != nil && m.session.GetProgress() > 0 {
+				return m.transitionToResults()
+			}
+			return m, tea.Quit
+		case tea.KeyBackspace:
+			// Backspace is captured and swallowed at the root: no correction, no
+			// session mutation, no screen change.
+			return m, nil
 		}
 	case startSessionMsg:
 		// Root is the sole owner of the transition and the session (AD-5).
@@ -111,18 +127,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		updated, cmd := m.typing.Update(msg)
 		m.typing = updated.(typingModel)
 		// Root is the sole completion authority (AD-5): read IsComplete() after
-		// forwarding and flip to results when the session is done. Capture an
-		// immutable metrics snapshot (AD-10), bump the epoch, build the results
-		// screen, and schedule the 5-second epoch-guarded auto-advance (AD-8).
+		// forwarding and flip to results when the session is done, via the shared
+		// transition helper (also used by the ESC path).
 		if m.session != nil && m.session.IsComplete() {
-			snap := deriveMetrics(m.session.ReferenceText, m.session.GetUserInput(), m.session.GetElapsedTime())
-			m.epoch++
-			ep := m.epoch
-			m.results = newResultsModel(snap, ep, m.width, m.height)
-			m.screen = screenResults
-			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg {
-				return resultsTickMsg{epoch: ep}
-			})
+			return m.transitionToResults()
 		}
 		return m, cmd
 	case screenResults:
@@ -131,6 +139,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+// transitionToResults captures an immutable metrics snapshot of the current
+// session (AD-10), bumps the epoch, builds the results screen, and schedules the
+// 5-second epoch-guarded auto-advance (AD-8). It is the single completion
+// transition shared by the IsComplete() path and the ESC path (AD-5), so the
+// snapshot/epoch/tick logic is never duplicated.
+func (m Model) transitionToResults() (tea.Model, tea.Cmd) {
+	snap := deriveMetrics(m.session.ReferenceText, m.session.GetUserInput(), m.session.GetElapsedTime())
+	m.epoch++
+	ep := m.epoch
+	m.results = newResultsModel(snap, ep, m.width, m.height)
+	m.screen = screenResults
+	return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg {
+		return resultsTickMsg{epoch: ep}
+	})
 }
 
 // resetToMenu returns the root to the difficulty menu: a fresh menu, cleared
