@@ -2,6 +2,9 @@ package ui
 
 import (
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/siarheistsiapanau/typing-trainer/internal/session"
+	"github.com/siarheistsiapanau/typing-trainer/internal/textgen"
 )
 
 // screenID identifies which screen the root Model is currently routing to.
@@ -22,15 +25,24 @@ type screen interface {
 }
 
 // Model is the single root tea.Model that runs the program (AD-1). It holds the
-// current screen-state enum and the last known terminal dimensions.
+// current screen-state enum, the last known terminal dimensions, each screen's
+// state, and — as sole owner (AD-5) — the text generator and active session.
 type Model struct {
 	screen        screenID
 	width, height int
+
+	menu    menuModel
+	gen     *textgen.Generator
+	session *session.Session
 }
 
 // newModel constructs the initial root model routed to the menu screen.
 func newModel() Model {
-	return Model{screen: screenMenu}
+	return Model{
+		screen: screenMenu,
+		menu:   newMenuModel(),
+		gen:    textgen.NewGenerator(),
+	}
 }
 
 // Init implements tea.Model. No startup command is needed yet.
@@ -43,12 +55,27 @@ func (m Model) Init() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		// Store on the root, then fall through to forward to the active screen
+		// so it can size itself.
 		m.width = msg.Width
 		m.height = msg.Height
 	case tea.KeyMsg:
 		if msg.Type == tea.KeyCtrlC {
 			return m, tea.Quit
 		}
+	case startSessionMsg:
+		// Root is the sole owner of the transition and the session (AD-5).
+		text := m.gen.Generate(msg.language, msg.difficulty, msg.wordCount)
+		m.session = session.NewSession(text)
+		m.screen = screenTyping
+		return m, nil
+	}
+
+	// Forward any non-consumed message to the active screen.
+	if m.screen == screenMenu {
+		updated, cmd := m.menu.Update(msg)
+		m.menu = updated.(menuModel)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -57,6 +84,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // Model state with no side effects. Real screens replace these placeholders.
 func (m Model) View() string {
 	switch m.screen {
+	case screenMenu:
+		return m.menu.View()
 	case screenTyping:
 		return "[typing]"
 	case screenResults:

@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/siarheistsiapanau/typing-trainer/internal/textgen"
 )
 
 func TestUpdateCtrlCQuits(t *testing.T) {
@@ -76,7 +78,50 @@ func TestUpdateOrdinaryKeyIsNoOp(t *testing.T) {
 	if !ok {
 		t.Fatalf("Update returned %T, expected Model", updated)
 	}
-	if got != m {
-		t.Errorf("ordinary key mutated the model: before %+v, after %+v", m, got)
+	// Model is non-comparable once it embeds menuModel (which holds lipgloss
+	// styles), so assert the intent directly: an ordinary key is a root no-op
+	// (forwarded to the menu, which ignores unmapped keys).
+	if got.screen != screenMenu {
+		t.Errorf("ordinary key changed screen from %d to %d; expected no-op", screenMenu, got.screen)
+	}
+}
+
+func TestUpdateStartSessionTransitionsToTyping(t *testing.T) {
+	m := newModel()
+
+	updated, _ := m.Update(startSessionMsg{
+		language:   textgen.English,
+		difficulty: textgen.Beginner,
+		wordCount:  50,
+	})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+
+	if got.screen != screenTyping {
+		t.Errorf("expected screen %d (typing) after startSessionMsg, got %d", screenTyping, got.screen)
+	}
+	if got.session == nil {
+		t.Fatal("expected a non-nil session after startSessionMsg")
+	}
+	if got.session.GetTotalCharacters() <= 0 {
+		t.Errorf("expected a non-empty session, got %d total characters", got.session.GetTotalCharacters())
+	}
+}
+
+// TestUpdateForwardsKeyToMenu confirms the root actually routes non-global keys
+// into the active menu screen (model.Update -> menu.Update), not just that the
+// menu works in isolation.
+func TestUpdateForwardsKeyToMenu(t *testing.T) {
+	m := newModel() // menu focus on Language, index 0 (English)
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+	if got.menu.langIndex != 1 {
+		t.Errorf("root did not forward Right to the menu: langIndex = %d, want 1", got.menu.langIndex)
 	}
 }
