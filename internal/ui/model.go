@@ -32,6 +32,7 @@ type Model struct {
 	width, height int
 
 	menu    menuModel
+	typing  typingModel
 	gen     *textgen.Generator
 	session *session.Session
 }
@@ -67,14 +68,26 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Root is the sole owner of the transition and the session (AD-5).
 		text := m.gen.Generate(msg.language, msg.difficulty, msg.wordCount)
 		m.session = session.NewSession(text)
+		m.typing = newTypingModel(m.session, m.width, m.height)
 		m.screen = screenTyping
 		return m, nil
 	}
 
-	// Forward any non-consumed message to the active screen.
-	if m.screen == screenMenu {
+	// Forward any non-consumed message to the active screen, routed by the
+	// current screen enum.
+	switch m.screen {
+	case screenMenu:
 		updated, cmd := m.menu.Update(msg)
 		m.menu = updated.(menuModel)
+		return m, cmd
+	case screenTyping:
+		updated, cmd := m.typing.Update(msg)
+		m.typing = updated.(typingModel)
+		// Root is the sole completion authority (AD-5): read IsComplete() after
+		// forwarding and flip to results when the session is done.
+		if m.session != nil && m.session.IsComplete() {
+			m.screen = screenResults
+		}
 		return m, cmd
 	}
 	return m, nil
@@ -87,7 +100,7 @@ func (m Model) View() string {
 	case screenMenu:
 		return m.menu.View()
 	case screenTyping:
-		return "[typing]"
+		return m.typing.View()
 	case screenResults:
 		return "[results]"
 	case screenThemeSelect:

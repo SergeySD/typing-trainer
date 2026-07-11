@@ -1,0 +1,231 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/charmbracelet/bubbles/help"
+	"github.com/charmbracelet/bubbles/key"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+
+	"github.com/siarheistsiapanau/typing-trainer/internal/session"
+)
+
+// StyledCell is the formatter→renderer intermediate (AD-9): a single reference
+// (or input) rune carried in logical order alongside its logical index and the
+// lipgloss style chosen for it. Epic 2 will project this shape through bidi; no
+// reversal happens here (LTR).
+type StyledCell struct {
+	Rune  rune
+	Index int
+	Style lipgloss.Style
+}
+
+// compare is the single comparison predicate feeding all per-character coloring
+// (AD-11). No second equality check may exist.
+func compare(ref, in rune) bool {
+	return ref == in
+}
+
+// Package-level cell styles, echoing menu.go's ANSI-256 palette: matched green
+// ("42"), mismatched red ("196"), cursor yellow ("226"), untyped dim ("252").
+var (
+	cellMatchedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	cellMismatchedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	cellCursorStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("226"))
+	cellUntypedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
+)
+
+// styleReference maps each reference rune to a StyledCell in logical order:
+// typed cells win over the cursor — index i is matched/mismatched when
+// i < len(input), the cursor (yellow) at i == len(input), and untyped beyond.
+// Mirrors legacy formatter.go ordering exactly.
+func styleReference(refRunes []rune, input []rune) []StyledCell {
+	cells := make([]StyledCell, len(refRunes))
+	for i, r := range refRunes {
+		var style lipgloss.Style
+		switch {
+		case i < len(input):
+			if compare(r, input[i]) {
+				style = cellMatchedStyle
+			} else {
+				style = cellMismatchedStyle
+			}
+		case i == len(input):
+			style = cellCursorStyle
+		default:
+			style = cellUntypedStyle
+		}
+		cells[i] = StyledCell{Rune: r, Index: i, Style: style}
+	}
+	return cells
+}
+
+// styleInput maps each typed rune to a StyledCell in logical order: green when
+// it matches the reference at the same index, red when it mismatches, and red
+// for excess beyond the reference length. No cursor. Mirrors legacy
+// FormatInputText.
+func styleInput(refRunes []rune, input []rune) []StyledCell {
+	cells := make([]StyledCell, len(input))
+	for i, r := range input {
+		style := cellMismatchedStyle
+		if i < len(refRunes) && compare(refRunes[i], r) {
+			style = cellMatchedStyle
+		}
+		cells[i] = StyledCell{Rune: r, Index: i, Style: style}
+	}
+	return cells
+}
+
+// renderCells projects a []StyledCell to a string by rendering each cell's rune
+// with its style, in order.
+func renderCells(cells []StyledCell) string {
+	var builder strings.Builder
+	for _, cell := range cells {
+		builder.WriteString(cell.Style.Render(string(cell.Rune)))
+	}
+	return builder.String()
+}
+
+// typingKeyMap holds the informational key bindings shown in the typing footer
+// (bubbles/key). Input itself is handled directly in Update; these bindings
+// document the always-available global control (AD-3: Ctrl+C at the root).
+type typingKeyMap struct {
+	Type key.Binding
+	Quit key.Binding
+}
+
+// defaultTypingKeyMap returns the typing screen's help bindings.
+func defaultTypingKeyMap() typingKeyMap {
+	return typingKeyMap{
+		Type: key.NewBinding(
+			key.WithKeys(""),
+			key.WithHelp("type", "match the reference"),
+		),
+		Quit: key.NewBinding(
+			key.WithKeys("ctrl+c"),
+			key.WithHelp("ctrl+c", "quit"),
+		),
+	}
+}
+
+// ShortHelp implements help.KeyMap.
+func (k typingKeyMap) ShortHelp() []key.Binding {
+	return []key.Binding{k.Type, k.Quit}
+}
+
+// FullHelp implements help.KeyMap.
+func (k typingKeyMap) FullHelp() [][]key.Binding {
+	return [][]key.Binding{{k.Type}, {k.Quit}}
+}
+
+// typingModel is the typing screen. It implements the screen interface (AD-2),
+// appends printable input to the shared *session.Session via AddCharacter, and
+// never flips the screen enum — the root is the sole completion authority
+// (AD-5).
+type typingModel struct {
+	sess *session.Session
+
+	keys typingKeyMap
+	help help.Model
+
+	width, height int
+}
+
+// newTypingModel constructs the typing screen bound to the given session, seeded
+// with the terminal dimensions the root already knows (the initial
+// WindowSizeMsg arrives on the menu screen, before this model exists, so the
+// size must be passed in for View to wrap the panes to width from the start).
+func newTypingModel(sess *session.Session, width, height int) typingModel {
+	h := help.New()
+	h.Width = width
+	return typingModel{
+		sess:   sess,
+		keys:   defaultTypingKeyMap(),
+		help:   h,
+		width:  width,
+		height: height,
+	}
+}
+
+// Update implements the screen interface. Printable runes (tea.KeyRunes) and
+// space (tea.KeySpace) append to the session via AddCharacter; all other keys
+// (Backspace/ESC/etc.) are ignored this story (deferred to Story 1.6). The
+// screen never transitions — the root reads IsComplete() (AD-5).
+func (m typingModel) Update(msg tea.Msg) (screen, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		m.height = msg.Height
+		m.help.Width = msg.Width
+		return m, nil
+	case tea.KeyMsg:
+		switch msg.Type {
+		case tea.KeyRunes:
+			// Bubble Tea coalesces fast typing / paste into one multi-rune event;
+			// stop at completion so excess runes never enter the shared session.
+			for _, r := range msg.Runes {
+				if m.sess.IsComplete() {
+					break
+				}
+				m.sess.AddCharacter(r)
+			}
+		case tea.KeySpace:
+			m.sess.AddCharacter(' ')
+		}
+		return m, nil
+	}
+	return m, nil
+}
+
+// paneFrameWidth is the horizontal overhead each pane style adds around its
+// content: the rounded border (1 col each side) plus the padding (1 col each
+// side).
+const paneFrameWidth = 4
+
+var (
+	typingRefPaneStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color("42")).
+				Padding(0, 1)
+	typingInputPaneStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color("39")).
+				Padding(0, 1)
+)
+
+// View implements the screen interface. It is a pure lipgloss composition (AD-9)
+// of a bordered reference pane (per-character coloring), a bordered input pane,
+// and a help footer. Reference and input are read in logical order — no
+// reversal (LTR). When the terminal width is known, both panes are constrained
+// so the (single-line) reference and input soft-wrap inside the border instead
+// of overflowing and shredding the frame.
+func (m typingModel) View() string {
+	var refRunes, input []rune
+	if m.sess != nil {
+		refRunes = []rune(m.sess.ReferenceText)
+		input = m.sess.UserInput
+	}
+
+	refStyle, inputStyle := typingRefPaneStyle, typingInputPaneStyle
+	if m.width > paneFrameWidth {
+		content := m.width - paneFrameWidth
+		refStyle = refStyle.Width(content)
+		inputStyle = inputStyle.Width(content)
+	}
+
+	refPane := refStyle.Render(renderCells(styleReference(refRunes, input)))
+	inputPane := inputStyle.Render(renderCells(styleInput(refRunes, input)))
+	footer := m.help.View(m.keys)
+
+	return lipgloss.JoinVertical(
+		lipgloss.Left,
+		refPane,
+		inputPane,
+		"",
+		footer,
+	)
+}
+
+// ensure typingModel satisfies the screen interface at compile time.
+var _ screen = typingModel{}

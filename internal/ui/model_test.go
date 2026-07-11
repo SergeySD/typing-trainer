@@ -125,3 +125,63 @@ func TestUpdateForwardsKeyToMenu(t *testing.T) {
 		t.Errorf("root did not forward Right to the menu: langIndex = %d, want 1", got.menu.langIndex)
 	}
 }
+
+// startTyping drives the root from the menu into a started typing session and
+// returns the resulting Model.
+func startTyping(t *testing.T, m Model) Model {
+	t.Helper()
+	updated, _ := m.Update(startSessionMsg{
+		language:   textgen.English,
+		difficulty: textgen.Beginner,
+		wordCount:  50,
+	})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+	if got.screen != screenTyping || got.session == nil {
+		t.Fatalf("expected a started typing session; screen=%d session=%v", got.screen, got.session)
+	}
+	return got
+}
+
+// TestUpdateForwardsKeyToTyping confirms the root routes a printable key into
+// the active typing screen, which appends it to the shared session (AD-5).
+func TestUpdateForwardsKeyToTyping(t *testing.T) {
+	m := startTyping(t, newModel())
+
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	got, ok := updated.(Model)
+	if !ok {
+		t.Fatalf("Update returned %T, expected Model", updated)
+	}
+	if input := got.session.GetUserInput(); input != "z" {
+		t.Errorf("root did not forward the rune to the typing screen: GetUserInput() = %q, want %q", input, "z")
+	}
+}
+
+// TestUpdateTypingCompletionTransitionsToResults verifies the root (sole
+// completion authority, AD-5) flips screenTyping -> screenResults once every
+// reference rune has been typed.
+func TestUpdateTypingCompletionTransitionsToResults(t *testing.T) {
+	m := startTyping(t, newModel())
+
+	for _, r := range []rune(m.session.ReferenceText) {
+		var key tea.KeyMsg
+		if r == ' ' {
+			key = tea.KeyMsg{Type: tea.KeySpace}
+		} else {
+			key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+		}
+		updated, _ := m.Update(key)
+		got, ok := updated.(Model)
+		if !ok {
+			t.Fatalf("Update returned %T, expected Model", updated)
+		}
+		m = got
+	}
+
+	if m.screen != screenResults {
+		t.Errorf("after typing the full reference text, screen = %d, want %d (results)", m.screen, screenResults)
+	}
+}
