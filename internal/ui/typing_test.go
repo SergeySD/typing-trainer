@@ -171,28 +171,133 @@ func firstRuneOffsets(s string, runes []rune) []int {
 	return offsets
 }
 
-// TestTypingViewRTLReversesReference asserts an RTL (Hebrew) reference is rendered
-// in reversed visual order: the last logical rune appears before the first in the
-// output (carried-over stopgap). Comparison/scoring stay logical; only rendering
-// reverses.
-func TestTypingViewRTLReversesReference(t *testing.T) {
-	ref := "אבגדה" // all-unique Hebrew runes: IsRTL classifies this as RTL
-	if !rtlHandler.IsRTL(ref) {
-		t.Fatalf("test precondition failed: IsRTL(%q) = false", ref)
+// TestTypingViewRTLBidiVisualOrder asserts an RTL (Hebrew) reference is
+// rendered in ComputeBidi's visual order (not a whole-string reversal) and
+// right-aligned within its pane. Comparison/scoring stay logical; only
+// rendering projects through the mapping.
+func TestTypingViewRTLBidiVisualOrder(t *testing.T) {
+	ref := "אבגדה" // all-unique Hebrew runes: ComputeBidi classifies this as RTL
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionRTL {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionRTL", ref, bidi.Direction)
 	}
 	sess := session.NewSession(ref)
-	m := newTypingModel(sess, 0, 0)
+	// A pane width much wider than the 5-rune reference makes right-alignment
+	// padding visible in the rendered line (a left-aligned or unaligned render
+	// would place the content flush against the single Padding(0,1) column
+	// instead).
+	m := newTypingModel(sess, 40, 20)
 
 	view := m.View()
-	refRunes := []rune(ref)
-	first, last := refRunes[0], refRunes[len(refRunes)-1]
 
-	offs := firstRuneOffsets(view, []rune{first, last})
-	if offs[0] < 0 || offs[1] < 0 {
-		t.Fatalf("View() missing reference runes; first=%d last=%d\n%s", offs[0], offs[1], view)
+	offs := firstRuneOffsets(view, bidi.Visual)
+	for i, off := range offs {
+		if off < 0 {
+			t.Fatalf("View() missing visual rune %q (visual position %d)\n%s", bidi.Visual[i], i, view)
+		}
 	}
-	if offs[1] >= offs[0] {
-		t.Errorf("RTL reference not reversed: last rune offset %d not before first rune offset %d", offs[1], offs[0])
+	for i := 1; i < len(offs); i++ {
+		if offs[i-1] >= offs[i] {
+			t.Errorf("View() rune order does not match ComputeBidi visual order: rune %q (visual %d) offset %d not before rune %q (visual %d) offset %d",
+				bidi.Visual[i-1], i-1, offs[i-1], bidi.Visual[i], i, offs[i])
+		}
+	}
+
+	// Right-alignment: find the reference pane's content line (identified by
+	// containing the first visual rune) and assert that rune is preceded by
+	// more than the single border+padding column, i.e. right-justification
+	// pushed it away from the left edge rather than leaving it flush left.
+	line := ""
+	for _, l := range strings.Split(view, "\n") {
+		if strings.ContainsRune(l, bidi.Visual[0]) {
+			line = l
+			break
+		}
+	}
+	if line == "" {
+		t.Fatalf("could not find reference pane line in view:\n%s", view)
+	}
+	lineRunes := []rune(line)
+	firstContentIdx := -1
+	for i, r := range lineRunes {
+		if r == bidi.Visual[0] {
+			firstContentIdx = i
+			break
+		}
+	}
+	// Index 0 is the left border ("│"), index 1 is the single Padding(0,1)
+	// column, so unaligned/left-aligned content would start at index 2.
+	// Right-aligned content inside a wider-than-content pane starts later.
+	if firstContentIdx <= 2 {
+		t.Errorf("reference pane not right-aligned: first visual rune at column %d, want > 2\nline: %q", firstContentIdx, line)
+	}
+}
+
+// TestTypingViewRTLPartialInputProjectsSubsetOrder asserts that, with partial
+// Hebrew input, the input pane's runes appear in the same relative visual
+// sub-order they would occupy in the full reference's bidi mapping (the
+// projectToVisual contract exercised end-to-end through View(), not just via
+// a hand-built BidiMapping).
+func TestTypingViewRTLPartialInputProjectsSubsetOrder(t *testing.T) {
+	ref := "אבגדה" // all-unique Hebrew runes
+	refRunes := []rune(ref)
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionRTL {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionRTL", ref, bidi.Direction)
+	}
+
+	sess := session.NewSession(ref)
+	m := newTypingModel(sess, 40, 20)
+	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: refRunes[:2]}) // partial: first 2 of 5 typed
+
+	view := m.View()
+	lines := strings.Split(view, "\n")
+
+	// The reference pane (all 5 runes) renders first; locate its content line,
+	// then search subsequent lines for the input pane's content line so the two
+	// panes' overlapping runes (input is a prefix of the reference) aren't
+	// conflated.
+	refLineIdx := -1
+	for i, l := range lines {
+		if strings.ContainsRune(l, bidi.Visual[0]) {
+			refLineIdx = i
+			break
+		}
+	}
+	if refLineIdx < 0 {
+		t.Fatalf("could not find reference pane line in view:\n%s", view)
+	}
+
+	// Expected visual sub-order for the typed prefix (logical indices 0,1):
+	// walk VisualToLogical and keep logical indices < 2, in visual order.
+	var wantRunes []rune
+	for _, logicalIdx := range bidi.VisualToLogical {
+		if logicalIdx < 2 {
+			wantRunes = append(wantRunes, refRunes[logicalIdx])
+		}
+	}
+	if len(wantRunes) != 2 {
+		t.Fatalf("test setup: expected 2 runes in projected subset, got %d", len(wantRunes))
+	}
+
+	inputLineIdx := -1
+	for i := refLineIdx + 1; i < len(lines); i++ {
+		if strings.ContainsRune(lines[i], wantRunes[0]) || strings.ContainsRune(lines[i], wantRunes[1]) {
+			inputLineIdx = i
+			break
+		}
+	}
+	if inputLineIdx < 0 {
+		t.Fatalf("could not find input pane line in view:\n%s", view)
+	}
+
+	offs := firstRuneOffsets(lines[inputLineIdx], wantRunes)
+	if offs[0] < 0 || offs[1] < 0 {
+		t.Fatalf("input pane line missing projected runes; got offsets %v, line: %q", offs, lines[inputLineIdx])
+	}
+	if offs[0] >= offs[1] {
+		t.Errorf("input pane runes not in expected visual sub-order: %q at %d not before %q at %d",
+			wantRunes[0], offs[0], wantRunes[1], offs[1])
 	}
 }
 
@@ -200,9 +305,6 @@ func TestTypingViewRTLReversesReference(t *testing.T) {
 // (unreversed) order: the first logical rune appears before the last.
 func TestTypingViewLTRKeepsLogicalOrder(t *testing.T) {
 	ref := "abcdef"
-	if rtlHandler.IsRTL(ref) {
-		t.Fatalf("test precondition failed: IsRTL(%q) = true", ref)
-	}
 	sess := session.NewSession(ref)
 	m := newTypingModel(sess, 0, 0)
 
@@ -216,34 +318,57 @@ func TestTypingViewLTRKeepsLogicalOrder(t *testing.T) {
 	}
 }
 
-// TestReverseCells asserts the pure RTL projection helper (used for both the
-// reference and input panes): it reverses cell order while each cell keeps its
-// own logical Index and Style, so per-character colors travel with their runes.
-func TestReverseCells(t *testing.T) {
+// TestProjectToVisual asserts the pure bidi projection helper (used for both
+// the reference and input panes): given a known BidiMapping it walks
+// VisualToLogical in visual order and appends cells[logicalIdx] whenever
+// logicalIdx is in range. Covers both a full-length cells slice (every visual
+// slot has a match) and a shorter, partial-input slice (visual slots beyond
+// the typed prefix are skipped).
+func TestProjectToVisual(t *testing.T) {
 	cells := []StyledCell{
 		{Rune: 'a', Index: 0, Style: cellMatchedStyle},
 		{Rune: 'b', Index: 1, Style: cellMismatchedStyle},
 		{Rune: 'c', Index: 2, Style: cellCursorStyle},
 	}
-	got := reverseCells(cells)
+	// Mapping simulates a fully-reversed 3-rune RTL run: visual position 0
+	// shows logical index 2, visual 1 shows logical 1, visual 2 shows logical 0.
+	mapping := BidiMapping{
+		VisualToLogical: []int{2, 1, 0},
+		Direction:       DirectionRTL,
+	}
 
-	if len(got) != len(cells) {
-		t.Fatalf("reverseCells changed length: got %d, want %d", len(got), len(cells))
-	}
-	// lipgloss.Style is not comparable with ==, so check Rune/Index directly and
-	// the Style via its rendered output.
-	for i, want := range []StyledCell{cells[2], cells[1], cells[0]} {
-		if got[i].Rune != want.Rune || got[i].Index != want.Index {
-			t.Errorf("reverseCells[%d] = {%q,%d}, want {%q,%d} (Index must survive reversal)", i, got[i].Rune, got[i].Index, want.Rune, want.Index)
+	t.Run("full length slice", func(t *testing.T) {
+		got := projectToVisual(cells, mapping)
+		if len(got) != len(cells) {
+			t.Fatalf("projectToVisual changed length: got %d, want %d", len(got), len(cells))
 		}
-		if got[i].Style.Render("x") != want.Style.Render("x") {
-			t.Errorf("reverseCells[%d] Style not preserved through reversal", i)
+		for i, want := range []StyledCell{cells[2], cells[1], cells[0]} {
+			if got[i].Rune != want.Rune || got[i].Index != want.Index {
+				t.Errorf("projectToVisual[%d] = {%q,%d}, want {%q,%d}", i, got[i].Rune, got[i].Index, want.Rune, want.Index)
+			}
+			if got[i].Style.Render("x") != want.Style.Render("x") {
+				t.Errorf("projectToVisual[%d] Style not preserved through projection", i)
+			}
 		}
-	}
-	// Input must be an untouched copy, not reversed in place.
-	if cells[0].Rune != 'a' {
-		t.Errorf("reverseCells mutated its input: cells[0].Rune = %q", cells[0].Rune)
-	}
+		// Input must be an untouched copy, not reordered in place.
+		if cells[0].Rune != 'a' {
+			t.Errorf("projectToVisual mutated its input: cells[0].Rune = %q", cells[0].Rune)
+		}
+	})
+
+	t.Run("shorter partial-input slice", func(t *testing.T) {
+		// Only the first logical rune has been typed so far; visual slots
+		// mapping to logical indices 1 and 2 (not yet typed) must be skipped,
+		// leaving only the visual slot for logical index 0.
+		partial := cells[:1]
+		got := projectToVisual(partial, mapping)
+		if len(got) != 1 {
+			t.Fatalf("projectToVisual(partial) returned %d cells, want 1", len(got))
+		}
+		if got[0].Rune != 'a' || got[0].Index != 0 {
+			t.Errorf("projectToVisual(partial)[0] = {%q,%d}, want {%q,%d}", got[0].Rune, got[0].Index, 'a', 0)
+		}
+	})
 }
 
 // TestTypingUpdateDoesNotOvershoot guards the multi-rune cap: a single coalesced

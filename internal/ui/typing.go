@@ -14,8 +14,8 @@ import (
 
 // StyledCell is the formatter→renderer intermediate (AD-9): a single reference
 // (or input) rune carried in logical order alongside its logical index and the
-// lipgloss style chosen for it. Epic 2 will project this shape through bidi; no
-// reversal happens here (LTR).
+// lipgloss style chosen for it. It is styled purely in logical order; bidi
+// projection into visual order happens afterward via projectToVisual (AD-6).
 type StyledCell struct {
 	Rune  rune
 	Index int
@@ -78,20 +78,24 @@ func styleInput(refRunes []rune, input []rune) []StyledCell {
 	return cells
 }
 
-// rtlHandler is the carried-over Hebrew direction detector (rtl_handler.go), the
-// bounded interim stopgap Epic 2 replaces with Unicode Bidi (AD-6).
-var rtlHandler = NewRTLHandler()
-
-// reverseCells returns a copy of cells in reversed order, projecting the
-// logical-order []StyledCell into RTL visual order. Each cell keeps its own
-// style, so per-character colors travel with their runes through the reversal.
-// Render-only: scoring/comparison stays on logical order.
-func reverseCells(cells []StyledCell) []StyledCell {
-	reversed := make([]StyledCell, len(cells))
-	for i, cell := range cells {
-		reversed[len(cells)-1-i] = cell
+// projectToVisual projects a logical-order []StyledCell into visual order via
+// the given BidiMapping (AD-6): it walks mapping.VisualToLogical in visual
+// order and appends cells[logicalIdx] whenever logicalIdx < len(cells). This
+// lets a shorter, partially-typed inputCells slice project correctly against
+// a mapping computed from the full reference text -- visual slots whose
+// logical index hasn't been typed yet are simply skipped, so the rendered
+// prefix keeps the same relative visual ordering it will have once typing
+// completes. Each cell keeps its own style, so per-character colors travel
+// with their runes through the projection. Render-only: scoring/comparison
+// stays on logical order.
+func projectToVisual(cells []StyledCell, mapping BidiMapping) []StyledCell {
+	projected := make([]StyledCell, 0, len(cells))
+	for _, logicalIdx := range mapping.VisualToLogical {
+		if logicalIdx < len(cells) {
+			projected = append(projected, cells[logicalIdx])
+		}
 	}
-	return reversed
+	return projected
 }
 
 // renderCells projects a []StyledCell to a string by rendering each cell's rune
@@ -240,8 +244,8 @@ func (m typingModel) renderStatusBar() string {
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of a bordered reference pane (per-character coloring), a bordered input pane,
 // and a help footer. Reference and input are styled in logical order; for an RTL
-// reference the cells are reversed into visual order and both panes right-aligned
-// (carried-over Hebrew stopgap). When the terminal width is known, both panes are
+// reference (per ComputeBidi, AD-6) the cells are projected into visual order
+// and both panes right-aligned. When the terminal width is known, both panes are
 // constrained so the (single-line) reference and input soft-wrap inside the
 // border instead of overflowing and shredding the frame.
 func (m typingModel) View() string {
@@ -259,17 +263,21 @@ func (m typingModel) View() string {
 		statusStyle = statusStyle.Width(content)
 	}
 
-	// Carried-over Hebrew path: when the reference is RTL, reverse the reference
-	// and input cells into visual order and right-align both panes. Detection and
-	// reversal are render-only — comparison/scoring stay on logical order (AD-6
-	// deferred; correct RTL lands in Epic 2).
+	// Bidi-driven RTL path (AD-6): ComputeBidi is the sole direction/ordering
+	// authority. When the reference resolves RTL, project the reference and
+	// input cells into visual order via the mapping and right-align both
+	// panes. Projection is render-only — comparison/scoring stay on logical
+	// order.
 	refCells := styleReference(refRunes, input)
 	inputCells := styleInput(refRunes, input)
-	if m.sess != nil && rtlHandler.IsRTL(m.sess.ReferenceText) {
-		refCells = reverseCells(refCells)
-		inputCells = reverseCells(inputCells)
-		refStyle = refStyle.Align(lipgloss.Right)
-		inputStyle = inputStyle.Align(lipgloss.Right)
+	if m.sess != nil {
+		bidi := ComputeBidi(m.sess.ReferenceText)
+		if bidi.Direction == DirectionRTL {
+			refCells = projectToVisual(refCells, bidi)
+			inputCells = projectToVisual(inputCells, bidi)
+			refStyle = refStyle.Align(lipgloss.Right)
+			inputStyle = inputStyle.Align(lipgloss.Right)
+		}
 	}
 
 	refPane := refStyle.Render(renderCells(refCells))
