@@ -28,6 +28,72 @@ func TestComputeBidi(t *testing.T) {
 			wantDirection:       DirectionRTL,
 		},
 		{
+			// Base+marks inside a multi-letter RTL word: the base rune ש
+			// is followed by two combining marks (qamats U+05B8,
+			// shin-dot U+05C1), which must stay attached to it in visual
+			// order rather than being reversed independently.
+			name:                "RTL word with base+combining-marks cluster mid-word",
+			text:                "שָׁלום",
+			wantVisual:          "םולשָׁ",
+			wantLogicalToVisual: []int{3, 4, 5, 2, 1, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Two base+mark clusters in a single RTL word (fully
+			// vocalized "שלום"): ש+qamats+shin-dot and ו+holam are each a
+			// distinct cluster. The group order reverses while each
+			// cluster's base-then-marks order is preserved, so no mark
+			// leaks onto a neighboring base. This is the core L2+L3
+			// interaction; the other cases only exercise one cluster per
+			// run.
+			name:                "RTL word with multiple base+mark clusters",
+			text:                "שָׁלוֹם",
+			wantVisual:          "םוֹלשָׁ",
+			wantLogicalToVisual: []int{4, 5, 6, 3, 1, 2, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// A single base+mark cluster with no other letters: the whole
+			// run is one group, so visual order is unchanged.
+			name:                "single base+mark cluster, no other letters",
+			text:                "שָ",
+			wantVisual:          "שָ",
+			wantLogicalToVisual: []int{0, 1},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Mark-free RTL text (no-regression check): identical to the
+			// pre-fix rune-by-rune reversal behavior.
+			name:                "mark-free RTL text (no-regression check)",
+			text:                "שלום",
+			wantVisual:          "םולש",
+			wantLogicalToVisual: []int{3, 2, 1, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Mark-preserving reversal composed with a trailing digit
+			// run: the RTL Hebrew run (with its combining-mark cluster
+			// intact) and the following EN digit run must each land in
+			// the correct visual position relative to each other.
+			name:                "RTL base+marks cluster composed with a trailing digit run",
+			text:                "שָׁלום 123",
+			wantVisual:          "123 םולשָׁ",
+			wantLogicalToVisual: []int{7, 8, 9, 6, 5, 4, 3, 0, 1, 2},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Mark-preserving reversal composed with an LTR base
+			// direction and surrounding Latin islands: the interior
+			// RTL run (with its combining-mark cluster intact) is
+			// reversed in place while the LTR base direction keeps
+			// overall run order unchanged.
+			name:                "RTL base+marks cluster composed with surrounding LTR islands",
+			text:                "abc שָׁלום def",
+			wantVisual:          "abc םולשָׁ def",
+			wantLogicalToVisual: []int{0, 1, 2, 3, 7, 8, 9, 6, 5, 4, 10, 11, 12, 13},
+			wantDirection:       DirectionLTR,
+		},
+		{
 			name:                "mixed RTL and digits",
 			text:                "שלום 123",
 			wantVisual:          "123 םולש",

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"unicode"
+
 	"golang.org/x/text/unicode/bidi"
 )
 
@@ -120,10 +122,14 @@ func ComputeBidi(text string) BidiMapping {
 	for _, idx := range runOrder {
 		r := runs[idx]
 		n := len(r.runes)
+		var rtlOrder []int
+		if r.rtl {
+			rtlOrder = reversedRuneOrderPreservingMarks(r.runes)
+		}
 		for k := 0; k < n; k++ {
 			runeIdx := k
 			if r.rtl {
-				runeIdx = n - 1 - k
+				runeIdx = rtlOrder[k]
 			}
 			logicalIdx := r.startPos + runeIdx
 			visualIdx := len(visual)
@@ -155,6 +161,54 @@ func ComputeBidi(text string) BidiMapping {
 		VisualToLogical: visualToLogical,
 		Direction:       direction,
 	}
+}
+
+// isCombiningMark reports whether r is a Unicode nonspacing mark (general
+// category Mn), e.g. Hebrew niqqud such as qamats (U+05B8) or shin/sin dots
+// (U+05C1/U+05C2). Per UAX #9 rule L3, such marks must stay attached to (and
+// after, in visual order) the base rune they combine with, rather than being
+// reversed independently.
+func isCombiningMark(r rune) bool {
+	return unicode.Is(unicode.Mn, r)
+}
+
+// reversedRuneOrderPreservingMarks computes the visual rune order for an RTL
+// run while keeping each base rune's trailing combining marks attached to
+// it. Scanning left to right, it partitions runes into groups of one base
+// rune followed by zero or more immediately-following isCombiningMark runes,
+// then emits the groups in reverse order while preserving each group's
+// internal (original, logical) order. The result is a permutation array: its
+// k-th entry is the source index (into runes) of the rune that should appear
+// at output position k.
+//
+// When runes contains no combining marks, every group is a singleton and
+// this degenerates to the plain reversed index n-1-k, matching the
+// pre-existing rune-by-rune reversal byte-for-byte.
+func reversedRuneOrderPreservingMarks(runes []rune) []int {
+	n := len(runes)
+	if n == 0 {
+		return []int{}
+	}
+
+	groups := make([][]int, 0, n)
+	for i := 0; i < n; {
+		start := i
+		i++
+		for i < n && isCombiningMark(runes[i]) {
+			i++
+		}
+		group := make([]int, i-start)
+		for j := start; j < i; j++ {
+			group[j-start] = j
+		}
+		groups = append(groups, group)
+	}
+
+	order := make([]int, 0, n)
+	for i := len(groups) - 1; i >= 0; i-- {
+		order = append(order, groups[i]...)
+	}
+	return order
 }
 
 // identityBidiMapping returns a BidiMapping that leaves runes in their
