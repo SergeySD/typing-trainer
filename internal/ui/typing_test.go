@@ -318,6 +318,165 @@ func TestTypingViewLTRKeepsLogicalOrder(t *testing.T) {
 	}
 }
 
+// TestTypingViewLTRBaseWithEmbeddedRTLIslandProjectsVisualOrder asserts that
+// Story 2.3's fix (unconditional projectToVisual in View()) actually reaches
+// an LTR-base reference containing an embedded RTL (Hebrew) island: the
+// island must render in ComputeBidi's visual order (its runes reversed),
+// not in raw logical order, even though the overall reference resolves LTR
+// and stays left-aligned.
+func TestTypingViewLTRBaseWithEmbeddedRTLIslandProjectsVisualOrder(t *testing.T) {
+	ref := "Hello שלום"
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionLTR {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionLTR", ref, bidi.Direction)
+	}
+	sess := session.NewSession(ref)
+	// Width generous enough that the single-line reference never soft-wraps,
+	// so the reference pane's content occupies exactly one line.
+	m := newTypingModel(sess, 40, 20)
+
+	view := m.View()
+	lines := strings.Split(view, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("View() has too few lines to contain a reference pane content row:\n%s", view)
+	}
+	// lines[0] is the pane's top border, lines[1] its single content row
+	// (Padding(0,1) adds no vertical padding, so the content is exactly one
+	// row for this single-line, non-wrapping reference).
+	refLine := lines[1]
+
+	wantVisual := string(bidi.Visual)
+	if !strings.Contains(refLine, wantVisual) {
+		t.Errorf("reference pane does not contain ComputeBidi visual order %q; got line %q\nfull view:\n%s", wantVisual, refLine, view)
+	}
+
+	// Guard against the pre-fix regression directly: raw logical order would
+	// render "...שלום" (ש before ם) rather than the visual-order "...םולש"
+	// (ם before ש). Since the two strings share the "Hello " prefix but
+	// diverge in the island, this distinguishes visual from logical order.
+	if ref != wantVisual && strings.Contains(refLine, ref) {
+		t.Errorf("reference pane appears to render raw logical order %q instead of visual order %q; got line %q", ref, wantVisual, refLine)
+	}
+
+	// The overall pane must stay left-aligned (only alignment is gated on
+	// Direction; an LTR-base reference must not be right-aligned): content
+	// starts immediately after the left border + single padding column.
+	if !strings.HasPrefix(refLine, "│ "+wantVisual) {
+		t.Errorf("LTR reference pane not left-aligned or content mismatched: got line %q, want prefix %q", refLine, "│ "+wantVisual)
+	}
+}
+
+// TestTypingViewRTLBaseWithInterleavedRuns asserts an RTL-base reference
+// containing interleaved digit, Latin-word, and punctuation runs (in
+// addition to the Hebrew run) renders each run in ComputeBidi's visual
+// order, and that per-character color/cursor still maps to the correct
+// logical index after projection (AD-6/AD-11: styling stays keyed to the
+// logical rune, projection only moves cells to their visual position).
+func TestTypingViewRTLBaseWithInterleavedRuns(t *testing.T) {
+	ref := "שלום 123 world!"
+	refRunes := []rune(ref)
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionRTL {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionRTL", ref, bidi.Direction)
+	}
+
+	sess := session.NewSession(ref)
+	// Type a prefix that includes a mismatch so both matched and mismatched
+	// styles are exercised: "שלום 123 " matches, "x" mismatches "w".
+	typed := []rune("שלום 123 x")
+	m := newTypingModel(sess, 60, 20)
+	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: typed})
+
+	view := m.View()
+	lines := strings.Split(view, "\n")
+	if len(lines) < 5 {
+		t.Fatalf("View() has too few lines to contain reference and input pane content rows:\n%s", view)
+	}
+	// lines[1] is the reference pane's single content row, lines[4] the
+	// input pane's (each bordered pane occupies 3 rows: top border,
+	// one content row since Padding(0,1) is horizontal-only and the
+	// generous 60-column width keeps this single-line reference from
+	// soft-wrapping, and bottom border).
+	refLine := lines[1]
+
+	// Each directional run (Hebrew, digits, Latin word, punctuation) must be
+	// ordered exactly per ComputeBidi's visual order, right-aligned in the
+	// pane (RTL base).
+	wantVisual := string(bidi.Visual)
+	if !strings.HasSuffix(refLine, wantVisual+" │") {
+		t.Errorf("RTL reference pane not right-aligned or content mismatched: got line %q, want suffix %q", refLine, wantVisual+" │")
+	}
+
+	// The mismatched logical index (9, 'w' typed as 'x') must be styled
+	// mismatched (red) in the reference pane; verify by re-deriving the
+	// expected cells and confirming a mismatch style exists among the
+	// projected reference cells at that logical index.
+	refCells := styleReference(refRunes, typed)
+	if refCells[9].Rune != 'w' {
+		t.Fatalf("test setup: refCells[9] = %q, want 'w'", refCells[9].Rune)
+	}
+	if !sameStyle(refCells[9].Style, cellMismatchedStyle) {
+		t.Fatalf("test setup: refCells[9] style not mismatched")
+	}
+	projected := projectToVisual(refCells, bidi)
+	found := false
+	for _, c := range projected {
+		if c.Index == 9 {
+			found = true
+			if !sameStyle(c.Style, cellMismatchedStyle) {
+				t.Errorf("projected cell for logical index 9 lost its mismatched style")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("projected reference cells missing logical index 9")
+	}
+}
+
+// TestTypingViewInjectedRLMDoesNotPanicOrCorruptPane asserts a reference
+// containing an injected RLM control character renders without panicking
+// and without corrupting the width-constrained pane (no missing/garbled
+// border, matching the plain-rune contract: control characters flow through
+// renderCells as ordinary runes rather than being stripped or filtered).
+func TestTypingViewInjectedRLMDoesNotPanicOrCorruptPane(t *testing.T) {
+	ref := "‏שלום" // RLM (U+200F) followed by Hebrew
+	sess := session.NewSession(ref)
+	m := newTypingModel(sess, 30, 20)
+
+	var view string
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("View() panicked on RLM-injected reference: %v", r)
+			}
+		}()
+		view = m.View()
+	}()
+
+	if view == "" {
+		t.Fatal("View() returned empty string for RLM-injected reference")
+	}
+
+	// The pane border must remain intact: every non-empty line inside the
+	// bordered pane region should still carry the rounded-border corner/edge
+	// characters, i.e. the frame wasn't shredded by width miscalculation.
+	if !strings.Contains(view, "╭") || !strings.Contains(view, "╮") || !strings.Contains(view, "╰") || !strings.Contains(view, "╯") {
+		t.Errorf("View() missing expected pane border corners after RLM-injected reference:\n%s", view)
+	}
+
+	// All lines must stay within the configured pane width (no overflow that
+	// would indicate the RLM was mis-measured as a wide/visible rune).
+	maxWidth := 0
+	for _, l := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(l); w > maxWidth {
+			maxWidth = w
+		}
+	}
+	if maxWidth > m.width {
+		t.Errorf("View() line width %d exceeds pane width %d for RLM-injected reference", maxWidth, m.width)
+	}
+}
+
 // TestProjectToVisual asserts the pure bidi projection helper (used for both
 // the reference and input panes): given a known BidiMapping it walks
 // VisualToLogical in visual order and appends cells[logicalIdx] whenever

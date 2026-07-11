@@ -185,17 +185,35 @@ func identityBidiMapping(runes []rune, direction Direction) BidiMapping {
 // (digits, punctuation, whitespace, etc). If no strong character is found,
 // the base direction defaults to LTR.
 //
-// This does not account for isolates (LRI/RLI/FSI/PDI) or explicit
-// embedding/override control characters -- handling those is Story 2.3's
-// scope (mixed-direction and control-character edge cases).
+// Per UAX #9 rule P2, characters inside an isolate (LRI/RLI/FSI ... PDI) are
+// skipped when scanning for the first strong character -- an isolate's
+// content does not affect the enclosing paragraph's base direction. This
+// tracks isolate nesting depth: LRI/RLI/FSI increments it, PDI decrements it
+// (only while positive, so an unmatched/stray PDI is a no-op), and only
+// L/R/AL characters seen at depth 0 (i.e. outside any isolate) resolve the
+// base direction.
+//
+// This does not account for explicit embedding/override control characters
+// (LRE/RLE/LRO/RLO/PDF) -- those remain out of scope.
 func resolveBaseDirection(runes []rune) Direction {
+	depth := 0
 	for _, r := range runes {
 		props, _ := bidi.LookupRune(r)
 		switch props.Class() {
+		case bidi.LRI, bidi.RLI, bidi.FSI:
+			depth++
+		case bidi.PDI:
+			if depth > 0 {
+				depth--
+			}
 		case bidi.L:
-			return DirectionLTR
+			if depth == 0 {
+				return DirectionLTR
+			}
 		case bidi.R, bidi.AL:
-			return DirectionRTL
+			if depth == 0 {
+				return DirectionRTL
+			}
 		}
 	}
 	return DirectionLTR

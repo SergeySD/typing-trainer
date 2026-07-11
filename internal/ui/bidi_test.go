@@ -78,6 +78,117 @@ func TestComputeBidi(t *testing.T) {
 			wantDirection:       DirectionRTL,
 		},
 		{
+			// Story 2.3: RTL base direction with three interleaved
+			// opposite-direction/weak runs after the initial Hebrew run --
+			// digits (EN), a Latin word (L), and trailing punctuation (ON).
+			// The RTL base reverses run order (later logical runs land
+			// further left) while each run's own internal order is
+			// preserved (digits and "world" are not internally reversed;
+			// only the Hebrew run is). Verified against actual ComputeBidi
+			// output and cross-checked rune-by-rune against UAX #9 rule L2.
+			name:                "RTL base with interleaved digits, Latin word, and punctuation",
+			text:                "שלום 123 world!",
+			wantVisual:          "!world 123 םולש",
+			wantLogicalToVisual: []int{14, 13, 12, 11, 10, 7, 8, 9, 6, 1, 2, 3, 4, 5, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Injected RLM (U+200F) preceding Hebrew text. RLM carries the
+			// strong R bidi class, so it joins the Hebrew run and resolves
+			// the base direction to RTL; it flows through as an ordinary
+			// rune in the logical<->visual bijection rather than being
+			// stripped or special-cased.
+			name:                "injected RLM before RTL text",
+			text:                "‏שלום",
+			wantVisual:          "םולש‏",
+			wantLogicalToVisual: []int{4, 3, 2, 1, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Injected LRM (U+200E) inside RTL text, immediately before a
+			// digit run. LRM carries the strong L bidi class, so it and the
+			// following digits form their own run distinct from the Hebrew
+			// run; it must appear exactly once in the visual output with no
+			// duplicate or dropped index.
+			name:                "injected LRM inside RTL text",
+			text:                "שלום ‎123",
+			wantVisual:          "‎123 םולש",
+			wantLogicalToVisual: []int{8, 7, 6, 5, 4, 0, 1, 2, 3},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Isolate-wrapped (RLI...PDI, U+2067/U+2069) Hebrew content
+			// followed by Latin text. Per UAX #9 rule P2, isolate contents
+			// are skipped when scanning for the paragraph's first strong
+			// character, so the base direction must resolve LTR (from the
+			// "a" in "abc") rather than RTL (which the pre-fix
+			// resolveBaseDirection incorrectly returned by matching the
+			// isolate-enclosed Hebrew). The isolate markers themselves flow
+			// through as ordinary runes.
+			name:                "isolate-wrapped RTL content inside an LTR sentence",
+			text:                "⁧שלום⁩ abc",
+			wantVisual:          "⁧םולש⁩ abc",
+			wantLogicalToVisual: []int{0, 4, 3, 2, 1, 5, 6, 7, 8, 9},
+			wantDirection:       DirectionLTR,
+		},
+		{
+			// Isolate-wrapped (LRI...PDI, U+2066/U+2069) Latin content
+			// followed by Hebrew text. The isolate-enclosed "abc" is
+			// skipped per P2, so the base direction resolves RTL from the
+			// first strong character outside any isolate (the first Hebrew
+			// letter).
+			name:                "isolate-wrapped LTR content inside an RTL sentence",
+			text:                "⁦abc⁩ שלום",
+			wantVisual:          "םולש ⁩abc⁦",
+			wantLogicalToVisual: []int{9, 6, 7, 8, 5, 4, 3, 2, 1, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// An isolate that never closes (no matching PDI): per UAX #9 P2,
+			// "skipping over any characters between an isolate initiator and
+			// its matching PDI or, if it has no matching PDI, the end of the
+			// paragraph" -- so every character after the unmatched RLI is
+			// skipped for base-direction purposes and resolution falls
+			// through to the LTR default (P3).
+			name:                "unterminated isolate initiator",
+			text:                "⁧שלום",
+			wantVisual:          "⁧םולש",
+			wantLogicalToVisual: []int{0, 4, 3, 2, 1},
+			wantDirection:       DirectionLTR,
+		},
+		{
+			// A stray PDI with no preceding isolate initiator to close. Per
+			// the depth-tracking implementation this is a guarded no-op (depth
+			// only decrements while positive), so scanning continues normally
+			// and the following Hebrew resolves the base direction to RTL.
+			name:                "stray leading PDI with no matching isolate initiator",
+			text:                "⁩שלום",
+			wantVisual:          "םולש⁩",
+			wantLogicalToVisual: []int{4, 3, 2, 1, 0},
+			wantDirection:       DirectionRTL,
+		},
+		{
+			// Nested isolates (LRI wrapping RLI wrapping Hebrew, both properly
+			// closed) must fully skip the doubly-wrapped Hebrew content when
+			// scanning for the first strong character, resolving from the
+			// first strong character outside both isolates (the "a" in "abc").
+			name:                "nested isolates skip through both levels",
+			text:                "⁦⁧שלום⁩⁩ abc",
+			wantVisual:          "⁦⁧םולש⁩⁩ abc",
+			wantLogicalToVisual: []int{0, 1, 5, 4, 3, 2, 6, 7, 8, 9, 10, 11},
+			wantDirection:       DirectionLTR,
+		},
+		{
+			// An isolate that wraps the entire text, with no strong character
+			// anywhere outside it: the P2 scan finds nothing at depth 0, so
+			// resolution falls through to the LTR default (P3).
+			name:                "isolate wraps the entire text with no strong character outside it",
+			text:                "⁧שלום⁩",
+			wantVisual:          "⁧םולש⁩",
+			wantLogicalToVisual: []int{0, 4, 3, 2, 1, 5},
+			wantDirection:       DirectionLTR,
+		},
+		{
 			name:                "empty string",
 			text:                "",
 			wantVisual:          "",

@@ -243,11 +243,13 @@ func (m typingModel) renderStatusBar() string {
 
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of a bordered reference pane (per-character coloring), a bordered input pane,
-// and a help footer. Reference and input are styled in logical order; for an RTL
-// reference (per ComputeBidi, AD-6) the cells are projected into visual order
-// and both panes right-aligned. When the terminal width is known, both panes are
-// constrained so the (single-line) reference and input soft-wrap inside the
-// border instead of overflowing and shredding the frame.
+// and a help footer. Reference and input are styled in logical order, then
+// unconditionally projected into visual order via ComputeBidi (AD-6; a no-op
+// for pure-LTR text with no embedded opposite-direction run); only alignment
+// (right for an RTL reference) is gated on the resolved base direction. When
+// the terminal width is known, both panes are constrained so the (single-line)
+// reference and input soft-wrap inside the border instead of overflowing and
+// shredding the frame.
 func (m typingModel) View() string {
 	var refRunes, input []rune
 	if m.sess != nil {
@@ -263,18 +265,22 @@ func (m typingModel) View() string {
 		statusStyle = statusStyle.Width(content)
 	}
 
-	// Bidi-driven RTL path (AD-6): ComputeBidi is the sole direction/ordering
-	// authority. When the reference resolves RTL, project the reference and
-	// input cells into visual order via the mapping and right-align both
-	// panes. Projection is render-only — comparison/scoring stay on logical
-	// order.
+	// Bidi-driven path (AD-6): ComputeBidi is the sole direction/ordering
+	// authority. Projection into visual order runs unconditionally for both
+	// LTR- and RTL-base references, so an LTR-base reference with an
+	// embedded RTL island still renders in ComputeBidi's visual order
+	// instead of raw logical order (for pure-LTR text with no embedded
+	// opposite-direction run, ComputeBidi's mapping is the identity
+	// permutation, so projection is a no-op). Right-alignment stays gated on
+	// the resolved base direction. Projection is render-only —
+	// comparison/scoring stay on logical order.
 	refCells := styleReference(refRunes, input)
 	inputCells := styleInput(refRunes, input)
 	if m.sess != nil {
 		bidi := ComputeBidi(m.sess.ReferenceText)
+		refCells = projectToVisual(refCells, bidi)
+		inputCells = projectToVisual(inputCells, bidi)
 		if bidi.Direction == DirectionRTL {
-			refCells = projectToVisual(refCells, bidi)
-			inputCells = projectToVisual(inputCells, bidi)
 			refStyle = refStyle.Align(lipgloss.Right)
 			inputStyle = inputStyle.Align(lipgloss.Right)
 		}
