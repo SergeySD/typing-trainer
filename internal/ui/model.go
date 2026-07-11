@@ -20,18 +20,21 @@ const (
 )
 
 // screen is the composition shape every per-screen struct implements (AD-2).
-// Only placeholder screens exist this story; real screens land in later stories.
+// View takes the active Theme as a render-time argument (AD-7): screens read
+// it from the root on every call and never cache their own copy.
 type screen interface {
 	Update(tea.Msg) (screen, tea.Cmd)
-	View() string
+	View(theme Theme) string
 }
 
 // Model is the single root tea.Model that runs the program (AD-1). It holds the
 // current screen-state enum, the last known terminal dimensions, each screen's
-// state, and — as sole owner (AD-5) — the text generator and active session.
+// state, the single active Theme (AD-7), and — as sole owner (AD-5) — the text
+// generator and active session.
 type Model struct {
 	screen        screenID
 	width, height int
+	theme         Theme
 
 	menu    menuModel
 	typing  typingModel
@@ -50,6 +53,7 @@ type Model struct {
 func newModel() Model {
 	return Model{
 		screen: screenMenu,
+		theme:  DefaultTheme,
 		menu:   newMenuModel(),
 		gen:    textgen.NewGenerator(),
 	}
@@ -169,15 +173,18 @@ func (m Model) resetToMenu() (tea.Model, tea.Cmd) {
 }
 
 // View implements tea.Model and is pure (AD-9): it renders the full frame from
-// Model state with no side effects. Real screens replace these placeholders.
+// Model state with no side effects. The active theme is threaded into every
+// screen's View() as a render-time argument (AD-7) — screens never cache
+// their own copy. screenThemeSelect stays a placeholder; the real screen is
+// Story 3.2.
 func (m Model) View() string {
 	switch m.screen {
 	case screenMenu:
-		return m.menu.View()
+		return m.menu.View(m.theme)
 	case screenTyping:
-		return m.typing.View()
+		return m.typing.View(m.theme)
 	case screenResults:
-		return m.results.View()
+		return m.results.View(m.theme)
 	case screenThemeSelect:
 		return "[theme select]"
 	default:

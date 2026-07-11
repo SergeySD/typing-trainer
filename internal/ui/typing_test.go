@@ -41,7 +41,7 @@ func TestStyleReferencePartialInput(t *testing.T) {
 	refRunes := []rune("abc")
 	input := []rune("ax") // 0 matches, 1 mismatches, 2 is the cursor position
 
-	cells := styleReference(refRunes, input)
+	cells := styleReference(DefaultTheme, refRunes, input)
 	if len(cells) != 3 {
 		t.Fatalf("styleReference returned %d cells, want 3", len(cells))
 	}
@@ -52,9 +52,9 @@ func TestStyleReferencePartialInput(t *testing.T) {
 		style lipgloss.Style
 		name  string
 	}{
-		{0, 'a', cellMatchedStyle, "matched"},
-		{1, 'b', cellMismatchedStyle, "mismatched"},
-		{2, 'c', cellCursorStyle, "cursor"},
+		{0, 'a', DefaultTheme.CellMatched, "matched"},
+		{1, 'b', DefaultTheme.CellMismatched, "mismatched"},
+		{2, 'c', DefaultTheme.CellCursor, "cursor"},
 	}
 	for _, tt := range tests {
 		cell := cells[tt.index]
@@ -74,15 +74,15 @@ func TestStyleReferenceFullyTyped(t *testing.T) {
 	refRunes := []rune("abc")
 	input := []rune("abc") // fully typed: no cursor, all matched
 
-	cells := styleReference(refRunes, input)
+	cells := styleReference(DefaultTheme, refRunes, input)
 	if len(cells) != 3 {
 		t.Fatalf("styleReference returned %d cells, want 3", len(cells))
 	}
 	for i, cell := range cells {
-		if !sameStyle(cell.Style, cellMatchedStyle) {
+		if !sameStyle(cell.Style, DefaultTheme.CellMatched) {
 			t.Errorf("cell %d: expected matched style when fully typed", i)
 		}
-		if sameStyle(cell.Style, cellCursorStyle) {
+		if sameStyle(cell.Style, DefaultTheme.CellCursor) {
 			t.Errorf("cell %d: cursor style present after full typing", i)
 		}
 	}
@@ -117,7 +117,7 @@ func TestTypingViewStatusBarZeroed(t *testing.T) {
 	sess := session.NewSession("abc")
 	m := newTypingModel(sess, 0, 0)
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	for _, want := range []string{"Time", "Progress", "Accuracy", "WPM"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("View() missing status label %q", want)
@@ -136,13 +136,13 @@ func TestTypingViewStatusBarUpdatesProgress(t *testing.T) {
 	sess := session.NewSession("abc")
 	m := newTypingModel(sess, 0, 0)
 
-	if before := m.View(); !strings.Contains(before, "0/3") {
+	if before := m.View(DefaultTheme); !strings.Contains(before, "0/3") {
 		t.Fatalf("View() before typing missing Progress 0/3; got:\n%s", before)
 	}
 
 	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
 
-	after := m.View()
+	after := m.View(DefaultTheme)
 	if !strings.Contains(after, "1/3") {
 		t.Errorf("View() after typing 'a' missing Progress 1/3; got:\n%s", after)
 	}
@@ -153,7 +153,7 @@ func TestTypingViewStatusBarUpdatesProgress(t *testing.T) {
 func TestTypingViewStatusBarNilSession(t *testing.T) {
 	m := newTypingModel(nil, 0, 0)
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	for _, want := range []string{"Time: 00:00", "Progress: 0/0", "Accuracy: 0.0%", "WPM: 0"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("nil-sess View() missing %q; got:\n%s", want, view)
@@ -188,7 +188,7 @@ func TestTypingViewRTLBidiVisualOrder(t *testing.T) {
 	// instead).
 	m := newTypingModel(sess, 40, 20)
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 
 	offs := firstRuneOffsets(view, bidi.Visual)
 	for i, off := range offs {
@@ -250,7 +250,7 @@ func TestTypingViewRTLPartialInputProjectsSubsetOrder(t *testing.T) {
 	m := newTypingModel(sess, 40, 20)
 	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: refRunes[:2]}) // partial: first 2 of 5 typed
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	lines := strings.Split(view, "\n")
 
 	// The reference pane (all 5 runes) renders first; locate its content line,
@@ -308,7 +308,7 @@ func TestTypingViewLTRKeepsLogicalOrder(t *testing.T) {
 	sess := session.NewSession(ref)
 	m := newTypingModel(sess, 0, 0)
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	offs := firstRuneOffsets(view, []rune{'a', 'f'})
 	if offs[0] < 0 || offs[1] < 0 {
 		t.Fatalf("View() missing reference runes; a=%d f=%d\n%s", offs[0], offs[1], view)
@@ -335,7 +335,7 @@ func TestTypingViewLTRBaseWithEmbeddedRTLIslandProjectsVisualOrder(t *testing.T)
 	// so the reference pane's content occupies exactly one line.
 	m := newTypingModel(sess, 40, 20)
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	lines := strings.Split(view, "\n")
 	if len(lines) < 2 {
 		t.Fatalf("View() has too few lines to contain a reference pane content row:\n%s", view)
@@ -387,7 +387,7 @@ func TestTypingViewRTLBaseWithInterleavedRuns(t *testing.T) {
 	m := newTypingModel(sess, 60, 20)
 	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: typed})
 
-	view := m.View()
+	view := m.View(DefaultTheme)
 	lines := strings.Split(view, "\n")
 	if len(lines) < 5 {
 		t.Fatalf("View() has too few lines to contain reference and input pane content rows:\n%s", view)
@@ -411,11 +411,11 @@ func TestTypingViewRTLBaseWithInterleavedRuns(t *testing.T) {
 	// mismatched (red) in the reference pane; verify by re-deriving the
 	// expected cells and confirming a mismatch style exists among the
 	// projected reference cells at that logical index.
-	refCells := styleReference(refRunes, typed)
+	refCells := styleReference(DefaultTheme, refRunes, typed)
 	if refCells[9].Rune != 'w' {
 		t.Fatalf("test setup: refCells[9] = %q, want 'w'", refCells[9].Rune)
 	}
-	if !sameStyle(refCells[9].Style, cellMismatchedStyle) {
+	if !sameStyle(refCells[9].Style, DefaultTheme.CellMismatched) {
 		t.Fatalf("test setup: refCells[9] style not mismatched")
 	}
 	projected := projectToVisual(refCells, bidi)
@@ -423,7 +423,7 @@ func TestTypingViewRTLBaseWithInterleavedRuns(t *testing.T) {
 	for _, c := range projected {
 		if c.Index == 9 {
 			found = true
-			if !sameStyle(c.Style, cellMismatchedStyle) {
+			if !sameStyle(c.Style, DefaultTheme.CellMismatched) {
 				t.Errorf("projected cell for logical index 9 lost its mismatched style")
 			}
 		}
@@ -450,7 +450,7 @@ func TestTypingViewInjectedRLMDoesNotPanicOrCorruptPane(t *testing.T) {
 				t.Fatalf("View() panicked on RLM-injected reference: %v", r)
 			}
 		}()
-		view = m.View()
+		view = m.View(DefaultTheme)
 	}()
 
 	if view == "" {
@@ -485,9 +485,9 @@ func TestTypingViewInjectedRLMDoesNotPanicOrCorruptPane(t *testing.T) {
 // the typed prefix are skipped).
 func TestProjectToVisual(t *testing.T) {
 	cells := []StyledCell{
-		{Rune: 'a', Index: 0, Style: cellMatchedStyle},
-		{Rune: 'b', Index: 1, Style: cellMismatchedStyle},
-		{Rune: 'c', Index: 2, Style: cellCursorStyle},
+		{Rune: 'a', Index: 0, Style: DefaultTheme.CellMatched},
+		{Rune: 'b', Index: 1, Style: DefaultTheme.CellMismatched},
+		{Rune: 'c', Index: 2, Style: DefaultTheme.CellCursor},
 	}
 	// Mapping simulates a fully-reversed 3-rune RTL run: visual position 0
 	// shows logical index 2, visual 1 shows logical 1, visual 2 shows logical 0.

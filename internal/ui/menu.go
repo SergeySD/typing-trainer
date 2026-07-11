@@ -176,31 +176,23 @@ func wrapIndex(i, n int) int {
 	return ((i % n) + n) % n
 }
 
-var (
-	menuTitleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205")).MarginBottom(1)
-	menuLabelStyle    = lipgloss.NewStyle().Width(12)
-	menuFocusedStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205"))
-	menuValueStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-	menuStartStyle    = lipgloss.NewStyle().MarginTop(1)
-	menuSelectedValue = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-)
-
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
-// of a title, three labeled selectors, a Start action, and a help footer.
-func (m menuModel) View() string {
-	title := menuTitleStyle.Render("Typing Trainer")
+// of a title, three labeled selectors, a Start action, and a help footer,
+// styled exclusively via the theme passed in at render time (AD-7).
+func (m menuModel) View(theme Theme) string {
+	title := theme.MenuTitle.Render("Typing Trainer")
 
-	langRow := m.selectorRow("Language", textgen.GetLanguageName(languageOptions[m.langIndex]), m.focus == fieldLanguage)
-	diffRow := m.selectorRow("Difficulty", textgen.GetDifficultyName(difficultyOptions[m.difficultyIdx]), m.focus == fieldDifficulty)
-	lenRow := m.selectorRow("Length", fmt.Sprintf("%d words", wordCountOptions[m.wordCountIndex]), m.focus == fieldLength)
+	langRow := m.selectorRow(theme, "Language", textgen.GetLanguageName(languageOptions[m.langIndex]), m.focus == fieldLanguage)
+	diffRow := m.selectorRow(theme, "Difficulty", textgen.GetDifficultyName(difficultyOptions[m.difficultyIdx]), m.focus == fieldDifficulty)
+	lenRow := m.selectorRow(theme, "Length", fmt.Sprintf("%d words", wordCountOptions[m.wordCountIndex]), m.focus == fieldLength)
 
 	start := "Start"
 	if m.focus == fieldStart {
-		start = menuFocusedStyle.Render("> Start <")
+		start = theme.MenuFocused.Render("> Start <")
 	} else {
-		start = menuValueStyle.Render("  Start")
+		start = theme.MenuValue.Render("  Start")
 	}
-	startRow := menuStartStyle.Render(start)
+	startRow := theme.MenuStart.Render(start)
 
 	footer := m.help.View(m.keys)
 
@@ -219,18 +211,19 @@ func (m menuModel) View() string {
 }
 
 // selectorRow renders a single labeled selector: "Label  ‹ value ›". The value
-// is highlighted when its field is focused.
-func (m menuModel) selectorRow(label, value string, focused bool) string {
-	labelStyle := menuLabelStyle
+// is highlighted when its field is focused. Styles are sourced from the given
+// theme (AD-7).
+func (m menuModel) selectorRow(theme Theme, label, value string, focused bool) string {
+	labelStyle := theme.MenuLabel
 	if focused {
-		labelStyle = menuLabelStyle.Foreground(lipgloss.Color("205")).Bold(true)
+		labelStyle = labelStyle.Bold(theme.MenuFocused.GetBold()).Foreground(theme.MenuFocused.GetForeground())
 	}
 
 	var rendered string
 	if focused {
-		rendered = menuFocusedStyle.Render("‹ ") + menuSelectedValue.Render(value) + menuFocusedStyle.Render(" ›")
+		rendered = theme.MenuFocused.Render("‹ ") + theme.MenuSelectedValue.Render(value) + theme.MenuFocused.Render(" ›")
 	} else {
-		rendered = menuValueStyle.Render("  " + value)
+		rendered = theme.MenuValue.Render("  " + value)
 	}
 
 	return lipgloss.JoinHorizontal(

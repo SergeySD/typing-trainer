@@ -68,37 +68,30 @@ func (m resultsModel) Update(msg tea.Msg) (screen, tea.Cmd) {
 	return m, nil
 }
 
-var (
-	resultsTitleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("205")).MarginBottom(1)
-	resultsLineStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-	resultsButtonStyle   = lipgloss.NewStyle().Padding(0, 2).Foreground(lipgloss.Color("252"))
-	resultsSelectedStyle = lipgloss.NewStyle().Padding(0, 2).Bold(true).
-				Foreground(lipgloss.Color("0")).Background(lipgloss.Color("42"))
-)
-
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of legacy-parity labels from the immutable snapshot plus the two buttons with a
-// visible highlight on the selected one. Non-empty even for a zero-value model.
-// WPM is intentionally omitted (legacy parity).
-func (m resultsModel) View() string {
-	title := resultsTitleStyle.Render("Session Complete!")
+// visible highlight on the selected one, styled exclusively via the theme
+// passed in at render time (AD-7). Non-empty even for a zero-value model. WPM
+// is intentionally omitted (legacy parity).
+func (m resultsModel) View(theme Theme) string {
+	title := theme.ResultsTitle.Render("Session Complete!")
 
 	stats := lipgloss.JoinVertical(
 		lipgloss.Left,
-		resultsLineStyle.Render(fmt.Sprintf("Total Time: %.1f seconds", m.metrics.Elapsed.Seconds())),
-		resultsLineStyle.Render(fmt.Sprintf("Correct Characters: %d", m.metrics.Correct)),
-		resultsLineStyle.Render(fmt.Sprintf("Errors: %d", m.metrics.Errors)),
-		resultsLineStyle.Render(fmt.Sprintf("Accuracy: %.1f%%", m.metrics.Accuracy)),
+		theme.ResultsLine.Render(fmt.Sprintf("Total Time: %.1f seconds", m.metrics.Elapsed.Seconds())),
+		theme.ResultsLine.Render(fmt.Sprintf("Correct Characters: %d", m.metrics.Correct)),
+		theme.ResultsLine.Render(fmt.Sprintf("Errors: %d", m.metrics.Errors)),
+		theme.ResultsLine.Render(fmt.Sprintf("Accuracy: %.1f%%", m.metrics.Accuracy)),
 	)
 
 	newSession := "New Session"
 	exit := "Exit"
 	if m.choice == 0 {
-		newSession = resultsSelectedStyle.Render(newSession)
-		exit = resultsButtonStyle.Render(exit)
+		newSession = theme.ResultsSelectedButton.Render(newSession)
+		exit = theme.ResultsButton.Render(exit)
 	} else {
-		newSession = resultsButtonStyle.Render(newSession)
-		exit = resultsSelectedStyle.Render(exit)
+		newSession = theme.ResultsButton.Render(newSession)
+		exit = theme.ResultsSelectedButton.Render(exit)
 	}
 	buttons := lipgloss.JoinHorizontal(lipgloss.Top, newSession, "  ", exit)
 

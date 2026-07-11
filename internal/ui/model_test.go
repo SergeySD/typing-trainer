@@ -4,7 +4,10 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
+	"github.com/siarheistsiapanau/typing-trainer/internal/session"
 	"github.com/siarheistsiapanau/typing-trainer/internal/textgen"
 )
 
@@ -47,6 +50,47 @@ func TestViewDefaultMenuNonEmpty(t *testing.T) {
 	m := newModel()
 	if got := m.View(); got == "" {
 		t.Error("View() for default screenMenu returned empty string")
+	}
+}
+
+// TestViewReflectsActiveThemeSwap covers the spec's "Theme swap" I/O matrix
+// scenario at the Model level: replacing m.theme changes the very next
+// View() call's rendered styling, proving the theme is read fresh from the
+// root each frame rather than cached by a screen or hardcoded in View(). The
+// matrix explicitly promises panes, borders, the status bar, and the results
+// view (not just the menu) reflect the swap, so every real screen is exercised
+// here — a regression that dropped the theme in the typing or results dispatch
+// would otherwise slip through. The color profile is forced to ANSI256 for
+// this test because lipgloss auto-detects "not a terminal" under `go test` and
+// strips color codes, which would make any two themes render identically
+// regardless of the bug this test exists to catch.
+func TestViewReflectsActiveThemeSwap(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.ANSI256)
+	defer lipgloss.SetColorProfile(prev)
+
+	// A model positioned on each real screen with that screen populated, so
+	// its View() dispatch actually renders themed content.
+	newScreenModel := func(s screenID) Model {
+		m := newModel()
+		m.screen = s
+		m.typing = newTypingModel(session.NewSession("abc"), 80, 24)
+		m.results = newResultsModel(fixedSnapshot(), 1, 80, 24)
+		return m
+	}
+
+	for _, s := range []screenID{screenMenu, screenTyping, screenResults} {
+		m := newScreenModel(s)
+
+		m.theme = DefaultTheme
+		defaultView := m.View()
+
+		m.theme = MidnightTheme
+		midnightView := m.View()
+
+		if defaultView == midnightView {
+			t.Errorf("screen %v: View() rendered identically after swapping m.theme from DefaultTheme to MidnightTheme", s)
+		}
 	}
 }
 

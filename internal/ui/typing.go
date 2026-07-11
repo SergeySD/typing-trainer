@@ -28,50 +28,42 @@ func compare(ref, in rune) bool {
 	return ref == in
 }
 
-// Package-level cell styles, echoing menu.go's ANSI-256 palette: matched green
-// ("42"), mismatched red ("196"), cursor yellow ("226"), untyped dim ("252").
-var (
-	cellMatchedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	cellMismatchedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	cellCursorStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("226"))
-	cellUntypedStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("252"))
-)
-
 // styleReference maps each reference rune to a StyledCell in logical order:
 // typed cells win over the cursor — index i is matched/mismatched when
-// i < len(input), the cursor (yellow) at i == len(input), and untyped beyond.
-// Mirrors legacy formatter.go ordering exactly.
-func styleReference(refRunes []rune, input []rune) []StyledCell {
+// i < len(input), the cursor at i == len(input), and untyped beyond. Mirrors
+// legacy formatter.go ordering exactly. Cell styles are sourced from the
+// given theme (AD-7) rather than any hardcoded color.
+func styleReference(theme Theme, refRunes []rune, input []rune) []StyledCell {
 	cells := make([]StyledCell, len(refRunes))
 	for i, r := range refRunes {
 		var style lipgloss.Style
 		switch {
 		case i < len(input):
 			if compare(r, input[i]) {
-				style = cellMatchedStyle
+				style = theme.CellMatched
 			} else {
-				style = cellMismatchedStyle
+				style = theme.CellMismatched
 			}
 		case i == len(input):
-			style = cellCursorStyle
+			style = theme.CellCursor
 		default:
-			style = cellUntypedStyle
+			style = theme.CellUntyped
 		}
 		cells[i] = StyledCell{Rune: r, Index: i, Style: style}
 	}
 	return cells
 }
 
-// styleInput maps each typed rune to a StyledCell in logical order: green when
-// it matches the reference at the same index, red when it mismatches, and red
-// for excess beyond the reference length. No cursor. Mirrors legacy
-// FormatInputText.
-func styleInput(refRunes []rune, input []rune) []StyledCell {
+// styleInput maps each typed rune to a StyledCell in logical order: matched
+// when it equals the reference at the same index, mismatched otherwise
+// (including excess beyond the reference length). No cursor. Mirrors legacy
+// FormatInputText. Cell styles are sourced from the given theme (AD-7).
+func styleInput(theme Theme, refRunes []rune, input []rune) []StyledCell {
 	cells := make([]StyledCell, len(input))
 	for i, r := range input {
-		style := cellMismatchedStyle
+		style := theme.CellMismatched
 		if i < len(refRunes) && compare(refRunes[i], r) {
-			style = cellMatchedStyle
+			style = theme.CellMatched
 		}
 		cells[i] = StyledCell{Rune: r, Index: i, Style: style}
 	}
@@ -204,21 +196,6 @@ func (m typingModel) Update(msg tea.Msg) (screen, tea.Cmd) {
 // side).
 const paneFrameWidth = 4
 
-var (
-	typingRefPaneStyle = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("42")).
-				Padding(0, 1)
-	typingInputPaneStyle = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("39")).
-				Padding(0, 1)
-	typingStatusPaneStyle = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("226")).
-				Padding(0, 1)
-)
-
 // renderStatusBar formats the live statistics line from the derived-metrics
 // helper (AD-10): Time (MM:SS), Progress (typed/total), Accuracy, and WPM.
 // Formatting mirrors legacy status_bar.go parity ("%.1f%%" accuracy, "%.0f"
@@ -243,21 +220,22 @@ func (m typingModel) renderStatusBar() string {
 
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of a bordered reference pane (per-character coloring), a bordered input pane,
-// and a help footer. Reference and input are styled in logical order, then
+// and a help footer, styled exclusively via the theme passed in at render time
+// (AD-7). Reference and input are styled in logical order, then
 // unconditionally projected into visual order via ComputeBidi (AD-6; a no-op
 // for pure-LTR text with no embedded opposite-direction run); only alignment
 // (right for an RTL reference) is gated on the resolved base direction. When
 // the terminal width is known, both panes are constrained so the (single-line)
 // reference and input soft-wrap inside the border instead of overflowing and
 // shredding the frame.
-func (m typingModel) View() string {
+func (m typingModel) View(theme Theme) string {
 	var refRunes, input []rune
 	if m.sess != nil {
 		refRunes = []rune(m.sess.ReferenceText)
 		input = m.sess.UserInput
 	}
 
-	refStyle, inputStyle, statusStyle := typingRefPaneStyle, typingInputPaneStyle, typingStatusPaneStyle
+	refStyle, inputStyle, statusStyle := theme.TypingRefPane, theme.TypingInputPane, theme.TypingStatusPane
 	if m.width > paneFrameWidth {
 		content := m.width - paneFrameWidth
 		refStyle = refStyle.Width(content)
@@ -274,8 +252,8 @@ func (m typingModel) View() string {
 	// permutation, so projection is a no-op). Right-alignment stays gated on
 	// the resolved base direction. Projection is render-only —
 	// comparison/scoring stay on logical order.
-	refCells := styleReference(refRunes, input)
-	inputCells := styleInput(refRunes, input)
+	refCells := styleReference(theme, refRunes, input)
+	inputCells := styleInput(theme, refRunes, input)
 	if m.sess != nil {
 		bidi := ComputeBidi(m.sess.ReferenceText)
 		refCells = projectToVisual(refCells, bidi)

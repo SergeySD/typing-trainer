@@ -24,7 +24,7 @@ func fixedSnapshot() uiMetrics {
 
 func TestResultsViewContainsParityLabels(t *testing.T) {
 	m := newResultsModel(fixedSnapshot(), 1, 80, 24)
-	view := m.View()
+	view := m.View(DefaultTheme)
 
 	wants := []string{
 		"Session Complete!",
@@ -44,14 +44,14 @@ func TestResultsViewContainsParityLabels(t *testing.T) {
 
 func TestResultsViewOmitsWPM(t *testing.T) {
 	m := newResultsModel(fixedSnapshot(), 1, 80, 24)
-	if strings.Contains(m.View(), "WPM") {
-		t.Errorf("results View() should not show WPM (legacy parity), got:\n%s", m.View())
+	if strings.Contains(m.View(DefaultTheme), "WPM") {
+		t.Errorf("results View() should not show WPM (legacy parity), got:\n%s", m.View(DefaultTheme))
 	}
 }
 
 func TestResultsZeroValueViewNonEmpty(t *testing.T) {
 	var m resultsModel
-	if m.View() == "" {
+	if m.View(DefaultTheme) == "" {
 		t.Error("zero-value resultsModel View() returned empty string")
 	}
 }
