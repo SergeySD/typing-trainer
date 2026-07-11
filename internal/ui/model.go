@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/siarheistsiapanau/typing-trainer/internal/session"
@@ -33,8 +35,15 @@ type Model struct {
 
 	menu    menuModel
 	typing  typingModel
+	results resultsModel
 	gen     *textgen.Generator
 	session *session.Session
+
+	// epoch is a monotonic token guarding the results auto-advance (AD-8). It is
+	// incremented on every entry into and exit out of the results screen; a
+	// scheduled resultsTickMsg carries the epoch value at schedule time and is
+	// ignored on arrival if it no longer matches, cancelling stale auto-returns.
+	epoch int
 }
 
 // newModel constructs the initial root model routed to the menu screen.
@@ -71,6 +80,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.typing = newTypingModel(m.session, m.width, m.height)
 		m.screen = screenTyping
 		return m, nil
+	case resultsTickMsg:
+		// Epoch-guarded auto-advance (AD-8): drop stale ticks whose epoch no
+		// longer matches (an option was already chosen), otherwise return to menu.
+		if msg.epoch != m.epoch {
+			return m, nil
+		}
+		return m.resetToMenu()
+	case returnToMenuMsg:
+		// "New Session" chosen on the results screen (AD-5). The root performs
+		// the actual reset; bumping the epoch cancels the pending auto-return.
+		// Screen-guard for symmetry with the epoch-guarded tick: if a matching
+		// auto-advance tick already reset us to the menu (both were queued when
+		// Enter landed at ~t=5s), this stale message is a no-op — never a second
+		// reset that would discard the just-built menu.
+		if m.screen != screenResults {
+			return m, nil
+		}
+		return m.resetToMenu()
 	}
 
 	// Forward any non-consumed message to the active screen, routed by the
@@ -84,12 +111,36 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		updated, cmd := m.typing.Update(msg)
 		m.typing = updated.(typingModel)
 		// Root is the sole completion authority (AD-5): read IsComplete() after
-		// forwarding and flip to results when the session is done.
+		// forwarding and flip to results when the session is done. Capture an
+		// immutable metrics snapshot (AD-10), bump the epoch, build the results
+		// screen, and schedule the 5-second epoch-guarded auto-advance (AD-8).
 		if m.session != nil && m.session.IsComplete() {
+			snap := deriveMetrics(m.session.ReferenceText, m.session.GetUserInput(), m.session.GetElapsedTime())
+			m.epoch++
+			ep := m.epoch
+			m.results = newResultsModel(snap, ep, m.width, m.height)
 			m.screen = screenResults
+			return m, tea.Tick(5*time.Second, func(time.Time) tea.Msg {
+				return resultsTickMsg{epoch: ep}
+			})
 		}
 		return m, cmd
+	case screenResults:
+		updated, cmd := m.results.Update(msg)
+		m.results = updated.(resultsModel)
+		return m, cmd
 	}
+	return m, nil
+}
+
+// resetToMenu returns the root to the difficulty menu: a fresh menu, cleared
+// session, and a bumped epoch so any pending results auto-advance tick is
+// dropped as stale (AD-5/AD-8).
+func (m Model) resetToMenu() (tea.Model, tea.Cmd) {
+	m.screen = screenMenu
+	m.menu = newMenuModel()
+	m.session = nil
+	m.epoch++
 	return m, nil
 }
 
@@ -102,7 +153,7 @@ func (m Model) View() string {
 	case screenTyping:
 		return m.typing.View()
 	case screenResults:
-		return "[results]"
+		return m.results.View()
 	case screenThemeSelect:
 		return "[theme select]"
 	default:

@@ -160,12 +160,11 @@ func TestUpdateForwardsKeyToTyping(t *testing.T) {
 	}
 }
 
-// TestUpdateTypingCompletionTransitionsToResults verifies the root (sole
-// completion authority, AD-5) flips screenTyping -> screenResults once every
-// reference rune has been typed.
-func TestUpdateTypingCompletionTransitionsToResults(t *testing.T) {
-	m := startTyping(t, newModel())
-
+// completeSession types the full reference text and returns the resulting Model
+// plus the command returned by the final (completing) Update.
+func completeSession(t *testing.T, m Model) (Model, tea.Cmd) {
+	t.Helper()
+	var lastCmd tea.Cmd
 	for _, r := range []rune(m.session.ReferenceText) {
 		var key tea.KeyMsg
 		if r == ' ' {
@@ -173,15 +172,85 @@ func TestUpdateTypingCompletionTransitionsToResults(t *testing.T) {
 		} else {
 			key = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
 		}
-		updated, _ := m.Update(key)
+		updated, cmd := m.Update(key)
 		got, ok := updated.(Model)
 		if !ok {
 			t.Fatalf("Update returned %T, expected Model", updated)
 		}
 		m = got
+		lastCmd = cmd
 	}
+	return m, lastCmd
+}
+
+// TestUpdateTypingCompletionTransitionsToResults verifies the root (sole
+// completion authority, AD-5) flips screenTyping -> screenResults once every
+// reference rune has been typed, captures a populated metrics snapshot (AD-10),
+// and schedules the epoch-guarded auto-advance tick (AD-8).
+func TestUpdateTypingCompletionTransitionsToResults(t *testing.T) {
+	m := startTyping(t, newModel())
+
+	m, cmd := completeSession(t, m)
 
 	if m.screen != screenResults {
 		t.Errorf("after typing the full reference text, screen = %d, want %d (results)", m.screen, screenResults)
+	}
+	if m.results.metrics.Total <= 0 {
+		t.Errorf("expected a populated results snapshot, got Total = %d", m.results.metrics.Total)
+	}
+	if m.results.metrics.Correct != m.results.metrics.Total {
+		t.Errorf("expected all characters correct, got Correct = %d, Total = %d", m.results.metrics.Correct, m.results.metrics.Total)
+	}
+	if cmd == nil {
+		t.Fatal("completing a session returned a nil command; expected a tea.Tick yielding resultsTickMsg")
+	}
+	msg := cmd()
+	tick, ok := msg.(resultsTickMsg)
+	if !ok {
+		t.Fatalf("expected resultsTickMsg from completion command, got %T", msg)
+	}
+	if tick.epoch != m.epoch {
+		t.Errorf("scheduled tick epoch = %d, want current epoch %d", tick.epoch, m.epoch)
+	}
+}
+
+// TestUpdateCurrentEpochTickReturnsToMenu verifies a resultsTickMsg matching the
+// current epoch auto-returns to the difficulty menu and clears the session (AD-8).
+func TestUpdateCurrentEpochTickReturnsToMenu(t *testing.T) {
+	m := startTyping(t, newModel())
+	m, _ = completeSession(t, m)
+
+	updated, _ := m.Update(resultsTickMsg{epoch: m.epoch})
+	got := updated.(Model)
+
+	if got.screen != screenMenu {
+		t.Errorf("current-epoch tick: screen = %d, want %d (menu)", got.screen, screenMenu)
+	}
+	if got.session != nil {
+		t.Error("current-epoch tick: expected session to be cleared, got non-nil")
+	}
+}
+
+// TestUpdateStaleEpochTickIgnored verifies a resultsTickMsg whose epoch no longer
+// matches (an option was already chosen via returnToMenuMsg) is dropped and does
+// not disturb the current screen (AD-8).
+func TestUpdateStaleEpochTickIgnored(t *testing.T) {
+	m := startTyping(t, newModel())
+	m, _ = completeSession(t, m)
+
+	staleEpoch := m.epoch
+
+	// Choose "New Session" -> root resets to menu and bumps the epoch.
+	updated, _ := m.Update(returnToMenuMsg{})
+	m = updated.(Model)
+	if m.screen != screenMenu {
+		t.Fatalf("after returnToMenuMsg, screen = %d, want %d (menu)", m.screen, screenMenu)
+	}
+
+	// The now-stale tick must be a no-op: screen unchanged.
+	updated, _ = m.Update(resultsTickMsg{epoch: staleEpoch})
+	got := updated.(Model)
+	if got.screen != screenMenu {
+		t.Errorf("stale tick changed screen from %d to %d; expected no-op", screenMenu, got.screen)
 	}
 }
