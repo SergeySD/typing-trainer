@@ -1,0 +1,57 @@
+{
+  "workflow_version": "1.2.0",
+  "timestamps": {
+    "started": "2026-07-10T16:40:41Z",
+    "last_updated": "2026-07-10T16:45:00Z",
+    "completed": "2026-07-10T16:45:00Z"
+  },
+  "mode": "full_rescan",
+  "scan_level": "deep",
+  "project_root": "/Users/siarheistsiapanau/Documents/work/typing",
+  "project_knowledge": "/Users/siarheistsiapanau/Documents/work/typing/docs",
+  "project_types": [
+    {"part_id": "typing-trainer", "project_type_id": "cli", "display_name": "Terminal-based Typing Trainer CLI/TUI"}
+  ],
+  "project_classification": {
+    "repository_type": "monolith",
+    "parts_count": 1,
+    "primary_tech": "Go 1.25.4 with tview v0.42.0 / tcell v2.8.1"
+  },
+  "completed_steps": [
+    {"step": "step_1", "status": "completed", "timestamp": "2026-07-10T16:41:00Z", "summary": "Classified as monolith, 1 part: CLI/TUI (Go 1.25.4, tview v0.42.0, tcell/v2 v2.8.1). module github.com/siarheistsiapanau/typing-trainer."},
+    {"step": "step_2", "status": "completed", "timestamp": "2026-07-10T16:41:30Z", "summary": "Existing docs inventoried: README, CHANGELOG, LICENSE, AGENTS, Distribution, docs/architecture.md (1351 lines, Draft/aspirational), docs/prd.md (604 lines), plus 4 generated docs + index from prior run."},
+    {"step": "step_3", "status": "completed", "timestamp": "2026-07-10T16:42:00Z", "summary": "Tech stack (deep read): Go 1.25.4; tview v0.42.0, tcell/v2 v2.8.1, go-runewidth v0.0.16, uniseg v0.4.7 (all indirect in go.mod), golang.org/x/text v0.21.0 (indirect, NOT used for BiDi). Layered modular arch: cmd -> ui -> {session, stats, textgen}."},
+    {"step": "step_4", "status": "completed", "timestamp": "2026-07-10T16:42:30Z", "summary": "CLI type conditional analysis: no API/data-model/state-mgmt/deployment scans required. Read all 9 source files across cmd/ + internal/*. Key divergences recorded (see findings.divergences)."},
+    {"step": "step_5", "status": "completed", "timestamp": "2026-07-10T16:43:00Z", "summary": "Source tree documented: 10 source files (2721 total src+test LOC), 9 test files, 4 internal packages (ui, session, stats, textgen). No empty packages remain."},
+    {"step": "step_6", "status": "completed", "timestamp": "2026-07-10T16:43:30Z", "summary": "Dev/ops extracted: build via go/just, 113 tests pass in 5 packages, cross-compile for 5 targets via just build-all, version ldflags wired (main.Version/CommitSHA/BuildTime). No CI/CD (.github/workflows absent). Distribution.md covers macOS signing/notarization."},
+    {"step": "step_8", "status": "completed", "timestamp": "2026-07-10T16:44:00Z", "summary": "Existing architecture.md (1351-line Draft) preserved, NOT overwritten. Divergences between planned interfaces and actual simpler implementation documented in project-overview.md and index.md."},
+    {"step": "step_9", "status": "completed", "timestamp": "2026-07-10T16:44:30Z", "summary": "Regenerated supporting docs: project-overview.md, source-tree-analysis.md, development-guide.md (all deep-scan accurate)."},
+    {"step": "step_10", "status": "completed", "timestamp": "2026-07-10T16:44:45Z", "summary": "Master index regenerated with updated architecture-to-implementation mapping and divergence notes."},
+    {"step": "step_11", "status": "completed", "timestamp": "2026-07-10T16:44:55Z", "summary": "Validation: build OK, go vet OK, 113 tests pass. No (To be generated) markers. All generated docs verified against source."},
+    {"step": "step_12", "status": "completed", "timestamp": "2026-07-10T16:45:00Z", "summary": "Workflow complete."}
+  ],
+  "current_step": "completed",
+  "findings": {
+    "project_classification": "Monolith, 1 part, Go 1.25.4 with tview/tcell (CLI/TUI)",
+    "existing_docs": "README, CHANGELOG, LICENSE, AGENTS, Distribution.md, architecture.md, prd.md + 4 generated docs",
+    "technology_stack": "Go 1.25.4, tview v0.42.0, tcell/v2 v2.8.1, go-runewidth, uniseg; golang.org/x/text present but unused for RTL",
+    "source_files": "10 source files, 9 test files, 2721 combined LOC",
+    "critical_directories": "cmd/typing-trainer/, internal/ui/, internal/session/, internal/textgen/, internal/stats/, docs/",
+    "divergences": [
+      "RTL is implemented via a manual Unicode range check + string reversal in internal/ui/rtl_handler.go, NOT via the golang.org/x/text BiDi algorithm the README claims.",
+      "stats.Metrics has no WPM field; WPM is computed live only in internal/ui/status_bar.go. The results screen (results_screen.go) shows Time/Correct/Errors/Accuracy but NOT WPM.",
+      "architecture.md describes many interfaces (SessionManager, Validator, LTRGenerator/RTLGenerator, Calculator interface) that do not exist; the real code uses concrete structs and is simpler.",
+      "Version ldflags (main.Version/CommitSHA/BuildTime) are wired but never surfaced (no --version flag/UI).",
+      "No internal/ui/input.go file exists; keyboard input is handled by SetInputCapture in app.go Run(). input_test.go exercises that path.",
+      "tview/tcell and other direct imports are marked // indirect in go.mod (go mod tidy quirk)."
+    ]
+  },
+  "outputs_generated": [
+    "project-scan-report.json",
+    "source-tree-analysis.md",
+    "development-guide.md",
+    "project-overview.md",
+    "index.md"
+  ],
+  "resume_instructions": "Workflow completed successfully (full_rescan, deep scan)."
+}
