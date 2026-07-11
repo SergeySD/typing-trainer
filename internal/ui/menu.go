@@ -21,6 +21,12 @@ type startSessionMsg struct {
 	wordCount  int
 }
 
+// openThemeSelectMsg is emitted by the menu screen when the user presses the
+// Themes key. The root Model (sole transition authority, AD-5) consumes it to
+// construct the theme-select screen and switch to it; the menu never flips
+// m.screen itself (AD-12: origin-named, unique).
+type openThemeSelectMsg struct{}
+
 // focusField enumerates the menu's selectable fields in top-to-bottom order.
 type focusField int
 
@@ -42,15 +48,17 @@ var (
 
 // menuKeyMap holds the key bindings for the menu screen (bubbles/key).
 type menuKeyMap struct {
-	Up    key.Binding
-	Down  key.Binding
-	Left  key.Binding
-	Right key.Binding
-	Start key.Binding
+	Up     key.Binding
+	Down   key.Binding
+	Left   key.Binding
+	Right  key.Binding
+	Start  key.Binding
+	Themes key.Binding
 }
 
 // defaultMenuKeyMap returns the menu key bindings. Up/Down (and Tab) move field
-// focus; Left/Right cycle the focused selector; Enter starts the session.
+// focus; Left/Right cycle the focused selector; Enter starts the session; "t"
+// opens the theme-select screen.
 func defaultMenuKeyMap() menuKeyMap {
 	return menuKeyMap{
 		Up: key.NewBinding(
@@ -73,17 +81,21 @@ func defaultMenuKeyMap() menuKeyMap {
 			key.WithKeys("enter"),
 			key.WithHelp("enter", "start"),
 		),
+		Themes: key.NewBinding(
+			key.WithKeys("t"),
+			key.WithHelp("t", "themes"),
+		),
 	}
 }
 
 // ShortHelp implements help.KeyMap.
 func (k menuKeyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Up, k.Down, k.Left, k.Right, k.Start}
+	return []key.Binding{k.Up, k.Down, k.Left, k.Right, k.Start, k.Themes}
 }
 
 // FullHelp implements help.KeyMap.
 func (k menuKeyMap) FullHelp() [][]key.Binding {
-	return [][]key.Binding{{k.Up, k.Down}, {k.Left, k.Right}, {k.Start}}
+	return [][]key.Binding{{k.Up, k.Down}, {k.Left, k.Right}, {k.Start}, {k.Themes}}
 }
 
 // menuModel is the difficulty/language/length selection screen. It implements
@@ -153,6 +165,10 @@ func (m menuModel) Update(msg tea.Msg) (screen, tea.Cmd) {
 				return m, func() tea.Msg { return sel }
 			}
 			return m, nil
+		case key.Matches(msg, m.keys.Themes):
+			// Available from any focus field; the menu never flips m.screen
+			// itself (AD-5) -- it only emits the request.
+			return m, func() tea.Msg { return openThemeSelectMsg{} }
 		}
 	}
 	return m, nil

@@ -129,3 +129,19 @@ func TestDefaultThemeIsRootDefault(t *testing.T) {
 		t.Errorf("newModel().theme.Name = %q, want %q", m.theme.Name, DefaultTheme.Name)
 	}
 }
+
+// TestThemesHaveDistinctNames asserts every entry in Themes has a distinct
+// Name. Story 3.2's theme-select screen keys/matches themes by Name (preset
+// cursor on open, apply-on-Enter), so a duplicate Name would make selection
+// ambiguous; this invariant was previously unenforced (deferred-work.md's
+// Theme.Name item) and this story is the first consumer that depends on it.
+func TestThemesHaveDistinctNames(t *testing.T) {
+	seen := make(map[string]int, len(Themes))
+	for i, th := range Themes {
+		if first, ok := seen[th.Name]; ok {
+			t.Errorf("Themes[%d] and Themes[%d] share the same Name %q; names must be distinct", first, i, th.Name)
+			continue
+		}
+		seen[th.Name] = i
+	}
+}

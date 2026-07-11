@@ -36,11 +36,12 @@ type Model struct {
 	width, height int
 	theme         Theme
 
-	menu    menuModel
-	typing  typingModel
-	results resultsModel
-	gen     *textgen.Generator
-	session *session.Session
+	menu        menuModel
+	typing      typingModel
+	results     resultsModel
+	themeselect themeSelectModel
+	gen         *textgen.Generator
+	session     *session.Session
 
 	// epoch is a monotonic token guarding the results auto-advance (AD-8). It is
 	// incremented on every entry into and exit out of the results screen; a
@@ -87,6 +88,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.screen == screenTyping && m.session != nil && m.session.GetProgress() > 0 {
 				return m.transitionToResults()
 			}
+			if m.screen == screenThemeSelect {
+				m.screen = screenMenu
+				return m, nil
+			}
 			return m, tea.Quit
 		case tea.KeyBackspace:
 			// Backspace is captured and swallowed at the root: no correction, no
@@ -99,6 +104,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.session = session.NewSession(text)
 		m.typing = newTypingModel(m.session, m.width, m.height)
 		m.screen = screenTyping
+		return m, nil
+	case openThemeSelectMsg:
+		// Root is the sole transition authority (AD-5); the menu only asked.
+		// Screen-guard for symmetry with returnToMenuMsg: if the screen already
+		// moved on (e.g. a race with startSessionMsg), this stale request is a
+		// no-op rather than yanking the user out of whatever they're now doing.
+		if m.screen != screenMenu {
+			return m, nil
+		}
+		m.themeselect = newThemeSelectModel(m.theme, m.width, m.height)
+		m.screen = screenThemeSelect
+		return m, nil
+	case themeSelectedMsg:
+		// Replace the active theme and return to the menu; existing m.menu
+		// state (language/difficulty/length selections) is left untouched.
+		// Screen-guard for symmetry with returnToMenuMsg: if the user already
+		// left the theme-select screen (e.g. ESC raced this message), the
+		// stale selection is dropped rather than silently reapplied.
+		if m.screen != screenThemeSelect {
+			return m, nil
+		}
+		m.theme = msg.theme
+		m.screen = screenMenu
 		return m, nil
 	case resultsTickMsg:
 		// Epoch-guarded auto-advance (AD-8): drop stale ticks whose epoch no
@@ -141,6 +169,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		updated, cmd := m.results.Update(msg)
 		m.results = updated.(resultsModel)
 		return m, cmd
+	case screenThemeSelect:
+		updated, cmd := m.themeselect.Update(msg)
+		m.themeselect = updated.(themeSelectModel)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -175,8 +207,7 @@ func (m Model) resetToMenu() (tea.Model, tea.Cmd) {
 // View implements tea.Model and is pure (AD-9): it renders the full frame from
 // Model state with no side effects. The active theme is threaded into every
 // screen's View() as a render-time argument (AD-7) — screens never cache
-// their own copy. screenThemeSelect stays a placeholder; the real screen is
-// Story 3.2.
+// their own copy.
 func (m Model) View() string {
 	switch m.screen {
 	case screenMenu:
@@ -186,7 +217,7 @@ func (m Model) View() string {
 	case screenResults:
 		return m.results.View(m.theme)
 	case screenThemeSelect:
-		return "[theme select]"
+		return m.themeselect.View(m.theme)
 	default:
 		return "[menu]"
 	}
