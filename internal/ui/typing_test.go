@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -107,6 +108,56 @@ func TestTypingUpdateAppendsSpace(t *testing.T) {
 
 	if got := sess.GetUserInput(); got != "a " {
 		t.Errorf("after typing 'a' then space, GetUserInput() = %q, want %q", got, "a ")
+	}
+}
+
+// TestTypingViewStatusBarZeroed asserts the status bar shows all four labels
+// with zeroed values before any keystroke (elapsed 0, empty input).
+func TestTypingViewStatusBarZeroed(t *testing.T) {
+	sess := session.NewSession("abc")
+	m := newTypingModel(sess, 0, 0)
+
+	view := m.View()
+	for _, want := range []string{"Time", "Progress", "Accuracy", "WPM"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("View() missing status label %q", want)
+		}
+	}
+	for _, want := range []string{"00:00", "0/3", "0.0%", "WPM: 0"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("View() missing zeroed status value %q; got:\n%s", want, view)
+		}
+	}
+}
+
+// TestTypingViewStatusBarUpdatesProgress asserts the status bar reflects the
+// live session snapshot: after appending a rune via Update, Progress advances.
+func TestTypingViewStatusBarUpdatesProgress(t *testing.T) {
+	sess := session.NewSession("abc")
+	m := newTypingModel(sess, 0, 0)
+
+	if before := m.View(); !strings.Contains(before, "0/3") {
+		t.Fatalf("View() before typing missing Progress 0/3; got:\n%s", before)
+	}
+
+	m = updateTyping(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+
+	after := m.View()
+	if !strings.Contains(after, "1/3") {
+		t.Errorf("View() after typing 'a' missing Progress 1/3; got:\n%s", after)
+	}
+}
+
+// TestTypingViewStatusBarNilSession asserts the nil-sess guard renders a zeroed
+// bar (keeps TestViewNonEmptyPerScreen's typing screen non-empty and safe).
+func TestTypingViewStatusBarNilSession(t *testing.T) {
+	m := newTypingModel(nil, 0, 0)
+
+	view := m.View()
+	for _, want := range []string{"Time: 00:00", "Progress: 0/0", "Accuracy: 0.0%", "WPM: 0"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("nil-sess View() missing %q; got:\n%s", want, view)
+		}
 	}
 }
 

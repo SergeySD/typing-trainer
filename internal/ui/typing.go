@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/bubbles/help"
@@ -192,7 +193,33 @@ var (
 				Border(lipgloss.RoundedBorder()).
 				BorderForeground(lipgloss.Color("39")).
 				Padding(0, 1)
+	typingStatusPaneStyle = lipgloss.NewStyle().
+				Border(lipgloss.RoundedBorder()).
+				BorderForeground(lipgloss.Color("226")).
+				Padding(0, 1)
 )
+
+// renderStatusBar formats the live statistics line from the derived-metrics
+// helper (AD-10): Time (MM:SS), Progress (typed/total), Accuracy, and WPM.
+// Formatting mirrors legacy status_bar.go parity ("%.1f%%" accuracy, "%.0f"
+// WPM). When sess is nil the bar renders zeroed (Time 00:00, Progress 0/0,
+// Accuracy 0.0%, WPM 0), preserving the nil-sess guard so
+// TestViewNonEmptyPerScreen stays green.
+func (m typingModel) renderStatusBar() string {
+	var mx uiMetrics
+	if m.sess != nil {
+		mx = deriveMetrics(m.sess.ReferenceText, m.sess.GetUserInput(), m.sess.GetElapsedTime())
+	}
+
+	return fmt.Sprintf(
+		"Time: %s   Progress: %d/%d   Accuracy: %.1f%%   WPM: %.0f",
+		formatMMSS(mx.Elapsed),
+		mx.Typed,
+		mx.Total,
+		mx.Accuracy,
+		mx.WPM,
+	)
+}
 
 // View implements the screen interface. It is a pure lipgloss composition (AD-9)
 // of a bordered reference pane (per-character coloring), a bordered input pane,
@@ -207,21 +234,24 @@ func (m typingModel) View() string {
 		input = m.sess.UserInput
 	}
 
-	refStyle, inputStyle := typingRefPaneStyle, typingInputPaneStyle
+	refStyle, inputStyle, statusStyle := typingRefPaneStyle, typingInputPaneStyle, typingStatusPaneStyle
 	if m.width > paneFrameWidth {
 		content := m.width - paneFrameWidth
 		refStyle = refStyle.Width(content)
 		inputStyle = inputStyle.Width(content)
+		statusStyle = statusStyle.Width(content)
 	}
 
 	refPane := refStyle.Render(renderCells(styleReference(refRunes, input)))
 	inputPane := inputStyle.Render(renderCells(styleInput(refRunes, input)))
+	statusPane := statusStyle.Render(m.renderStatusBar())
 	footer := m.help.View(m.keys)
 
 	return lipgloss.JoinVertical(
 		lipgloss.Left,
 		refPane,
 		inputPane,
+		statusPane,
 		"",
 		footer,
 	)
