@@ -53,3 +53,5 @@ temp/
 
 # OS generated files
 Thumbs.db
+.bmad-loop/runs/
+.bmad-loop/cache/
