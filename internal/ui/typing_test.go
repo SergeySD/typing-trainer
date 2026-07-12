@@ -171,6 +171,43 @@ func firstRuneOffsets(s string, runes []rune) []int {
 	return offsets
 }
 
+// reverseRunes returns s with its runes in reverse order. Used to compute the
+// expected visual form of an isolated RTL run (a Hebrew word with no internal
+// spaces or combining marks reverses byte-for-byte under ComputeBidi).
+func reverseRunes(s string) string {
+	r := []rune(s)
+	for i, j := 0, len(r)-1; i < j; i, j = i+1, j-1 {
+		r[i], r[j] = r[j], r[i]
+	}
+	return string(r)
+}
+
+// paneContentLines returns the content rows (excluding the top/bottom border
+// rows, but keeping the left/right border+padding columns) of the
+// paneIndex-th bordered pane block in a rendered View() output (0 = reference
+// pane, 1 = input pane, 2 = status pane), located by counting rows starting
+// with the rounded border's top-left corner "╭".
+func paneContentLines(t *testing.T, view string, paneIndex int) []string {
+	t.Helper()
+	lines := strings.Split(view, "\n")
+	block := -1
+	for i := 0; i < len(lines); i++ {
+		if strings.HasPrefix(lines[i], "╭") {
+			block++
+			if block == paneIndex {
+				for j := i + 1; j < len(lines); j++ {
+					if strings.HasPrefix(lines[j], "╰") {
+						return lines[i+1 : j]
+					}
+				}
+				t.Fatalf("pane %d: no closing border found in view:\n%s", paneIndex, view)
+			}
+		}
+	}
+	t.Fatalf("pane %d: not found in view (found %d pane(s))\n%s", paneIndex, block+1, view)
+	return nil
+}
+
 // TestTypingViewRTLBidiVisualOrder asserts an RTL (Hebrew) reference is
 // rendered in ComputeBidi's visual order (not a whole-string reversal) and
 // right-aligned within its pane. Comparison/scoring stay logical; only
@@ -541,5 +578,170 @@ func TestTypingUpdateDoesNotOvershoot(t *testing.T) {
 
 	if got := sess.GetUserInput(); got != "ab" {
 		t.Errorf("overshoot not capped: GetUserInput() = %q, want %q", got, "ab")
+	}
+}
+
+// TestTypingViewRTLMultiLineWrapStacksLogicalOrder asserts the DW-2 fix: a
+// long Hebrew (RTL-base) reference that wraps across several lines in a
+// narrow pane stacks those lines top-to-bottom in natural reading (logical)
+// order -- line 1 holds the earliest word, line 2 the next, etc. -- with
+// each individual line right-aligned and internally right-to-left, rather
+// than the pre-fix behavior of reversing the whole visual-order string
+// before column-wrapping (which would stack wrapped lines in reverse
+// reading order).
+func TestTypingViewRTLMultiLineWrapStacksLogicalOrder(t *testing.T) {
+	// Six Hebrew "words" built from disjoint runs of the alphabet so each is
+	// unambiguously identifiable and none share a rune with another.
+	ref := "אבגד הוזח טיכל מנסע פצקר שת"
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionRTL {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionRTL", ref, bidi.Direction)
+	}
+
+	sess := session.NewSession(ref)
+	// content = width - paneFrameWidth(4) = 8; wrap budget = content -
+	// horizontal padding(2) = 6, exactly wide enough for one 4-rune word
+	// (plus its trailing space) per line but not two, forcing one word per
+	// wrapped line.
+	m := newTypingModel(sess, 12, 20)
+
+	view := m.View(DefaultTheme)
+	lines := paneContentLines(t, view, 0)
+
+	wantWords := []string{"אבגד", "הוזח", "טיכל", "מנסע", "פצקר", "שת"}
+	if len(lines) != len(wantWords) {
+		t.Fatalf("reference pane has %d content lines, want %d (one per word):\nview:\n%s", len(lines), len(wantWords), view)
+	}
+	for i, word := range wantWords {
+		wantSuffix := reverseRunes(word) + " │"
+		if !strings.HasSuffix(lines[i], wantSuffix) {
+			t.Errorf("line %d (want word %q in logical position %d): got %q, want suffix %q (right-aligned, internally RTL)",
+				i, word, i, lines[i], wantSuffix)
+		}
+	}
+}
+
+// TestTypingViewLTRBaseEmbeddedIslandNotSplitAcrossWrap asserts the DW-3 fix:
+// a long LTR-base reference with an embedded RTL (Hebrew) island, soft-wrapped
+// in a pane narrow enough that the wrap point falls at/near the island,
+// renders the island's runes in ComputeBidi's correct visual order on
+// whichever line they land, wholly intact -- never split mid-run or
+// scrambled across the wrap boundary (word-level wrapping on logical cells
+// treats the island as a single indivisible token, unlike the pre-fix
+// column-based wrap over an already visually-reordered string).
+func TestTypingViewLTRBaseEmbeddedIslandNotSplitAcrossWrap(t *testing.T) {
+	ref := "one two three four שלום six seven eight"
+	bidi := ComputeBidi(ref)
+	if bidi.Direction != DirectionLTR {
+		t.Fatalf("test precondition failed: ComputeBidi(%q).Direction = %v, want DirectionLTR", ref, bidi.Direction)
+	}
+
+	sess := session.NewSession(ref)
+	// content = 18 - 4 = 14; wrap budget = 14 - 2 = 12, which places the
+	// wrap boundary immediately before the island (verified: line reads
+	// "four שלום six" pre-wrap, splitting into "... four" / "שלום six ...").
+	m := newTypingModel(sess, 18, 20)
+
+	view := m.View(DefaultTheme)
+	lines := paneContentLines(t, view, 0)
+
+	islandVisual := reverseRunes("שלום")
+	found := -1
+	for i, l := range lines {
+		if strings.Contains(l, islandVisual) {
+			found = i
+			break
+		}
+	}
+	if found < 0 {
+		t.Fatalf("reference pane missing visually-projected island %q; got lines %v\nview:\n%s", islandVisual, lines, view)
+	}
+
+	// The island's line must contain it as a contiguous run immediately
+	// followed by "six" (the next logical word), i.e. the wrap fell on the
+	// space/word boundary, not mid-run.
+	if !strings.Contains(lines[found], islandVisual+" six") {
+		t.Errorf("island wrap did not fall on a word boundary: line %q does not contain %q", lines[found], islandVisual+" six")
+	}
+
+	// Neither adjacent line may contain any of the island's runes -- a
+	// mid-run split would leak part of the island onto the wrong line.
+	for _, adjIdx := range []int{found - 1, found + 1} {
+		if adjIdx < 0 || adjIdx >= len(lines) {
+			continue
+		}
+		for _, r := range []rune(islandVisual) {
+			if strings.ContainsRune(lines[adjIdx], r) {
+				t.Errorf("adjacent line %d contains island rune %q -- island appears split across the wrap: %q", adjIdx, r, lines[adjIdx])
+			}
+		}
+	}
+
+	// The overall pane stays left-aligned (LTR base; alignment is gated on
+	// the resolved base direction, unchanged by wrapping).
+	if !strings.HasPrefix(lines[0], "│ one two") {
+		t.Errorf("LTR reference pane not left-aligned: first line = %q", lines[0])
+	}
+}
+
+// TestTypingViewOverlongWordHardBreaksAcrossLines asserts a "word" (rune run
+// with no space) wider than the pane's content width hard-breaks across
+// multiple lines instead of overflowing the pane border.
+func TestTypingViewOverlongWordHardBreaksAcrossLines(t *testing.T) {
+	ref := "abcdefghijklmnopqrst" // 20-rune single "word", no spaces
+	sess := session.NewSession(ref)
+	// content = 14 - 4 = 10; wrap budget = 10 - 2 = 8, less than the
+	// 20-rune word, forcing a hard break.
+	m := newTypingModel(sess, 14, 20)
+
+	view := m.View(DefaultTheme)
+	lines := paneContentLines(t, view, 0)
+	if len(lines) < 2 {
+		t.Fatalf("expected the overlong word to hard-break across multiple lines, got %d line(s):\nview:\n%s", len(lines), view)
+	}
+
+	// No rendered line may exceed the configured pane width -- the hard
+	// break must actually prevent border overflow.
+	for i, l := range strings.Split(view, "\n") {
+		if w := lipgloss.Width(l); w > m.width {
+			t.Errorf("view line %d width %d exceeds pane width %d: %q", i, w, m.width, l)
+		}
+	}
+
+	// Concatenating the hard-broken lines' trimmed content must reproduce
+	// the original word verbatim and in order -- no rune dropped,
+	// duplicated, or reordered.
+	var got strings.Builder
+	for _, l := range lines {
+		trimmed := strings.TrimPrefix(l, "│")
+		trimmed = strings.TrimSuffix(trimmed, "│")
+		got.WriteString(strings.TrimSpace(trimmed))
+	}
+	if got.String() != ref {
+		t.Errorf("hard-broken lines concatenate to %q, want %q\nlines: %v", got.String(), ref, lines)
+	}
+}
+
+// TestTypingViewUndersizedWidthFallsBackToUnwrappedSingleLine asserts the
+// m.width <= paneFrameWidth edge case: with the pane's content width
+// undetermined, View() falls back to today's pre-wrap behavior -- no
+// Width() constraint and a single unwrapped line via the whole-text
+// projectToVisual + renderCells path -- rather than invoking the new wrap
+// logic with a nonsensical (zero or negative) budget.
+func TestTypingViewUndersizedWidthFallsBackToUnwrappedSingleLine(t *testing.T) {
+	ref := "אבגד הוזח טיכל מנסע פצקר שת" // long enough to wrap at any real content width
+	bidi := ComputeBidi(ref)
+	sess := session.NewSession(ref)
+	m := newTypingModel(sess, paneFrameWidth, 20) // m.width == paneFrameWidth: not > paneFrameWidth
+
+	view := m.View(DefaultTheme)
+	lines := paneContentLines(t, view, 0)
+	if len(lines) != 1 {
+		t.Fatalf("undersized width must fall back to a single unwrapped line, got %d lines:\nview:\n%s", len(lines), view)
+	}
+
+	wantVisual := string(bidi.Visual)
+	if !strings.Contains(lines[0], wantVisual) {
+		t.Errorf("fallback line missing whole-text visual-order projection %q; got %q", wantVisual, lines[0])
 	}
 }
