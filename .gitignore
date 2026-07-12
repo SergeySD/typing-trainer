@@ -4,8 +4,8 @@
 *.dll
 *.so
 *.dylib
-typing-trainer
-typing-trainer-*
+/typing-trainer
+/typing-trainer-*
 
 # Test binary, built with `go test -c`
 *.test
@@ -53,5 +53,10 @@ temp/
 
 # OS generated files
 Thumbs.db
+.claude/
+_bmad-output/
+_bmad/
+.bmad-loop/
 .bmad-loop/runs/
 .bmad-loop/cache/
+.bmad-loop/policy.toml
